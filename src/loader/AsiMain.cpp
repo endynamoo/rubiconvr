@@ -31,6 +31,7 @@
 #include "effect/SwordEffect.h"
 #include "wreck/DeathWatchLive.h"
 #include "wreck/EnemyMesh.h"
+#include "wreck/WreckDraw.h"
 #include "input/InputHooks.h"
 #include "mod_version.h"
 #include "platform/BackgroundFocus.h"
@@ -166,6 +167,7 @@ DWORD WINAPI MainThread(LPVOID) {
     // game's exe at start (it listens to the list mirror and notes the pipelines). `probe` only reads.
     rv::effect::Start();
     // The enemies' draws (wreck/EnemyMesh.h, docs/WRECK.md): only with rubiconvr_wreck.txt next to the game's exe at start. `probe` only reads.
+    rv::wreck::SetKeeper(&rv::wreck::draw::Keep);
     rv::wreck::Start();
     // The VR controllers' buttons where the game draws an Xbox button (ui/IconSwap.h, docs/BUTTON-ICONS.md): on
     // without a file, by rubiconvr_icons.txt, and with native stereo's hooks. In play or not: what the buttons themselves ask, and

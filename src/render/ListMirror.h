@@ -166,6 +166,7 @@ enum WreckEventKind : int {
     kWreckVertexBuffers,  // a = the first slot, b = how many, c = the views (const D3D12_VERTEX_BUFFER_VIEW*; may be null)
     kWreckIndexBuffer,    // a = the GPU address, b = the bytes, c = the DXGI_FORMAT
     kWreckTopology,       // a = the primitive topology
+    kWreckPredication,    // a = the predicate's buffer (0: none)
     kWreckDrawIndexed,    // a = the index count, b = the instances, c = the first index, d = the base vertex (signed), e = the first instance
 };
 using WreckEvent = bool (*)(void* gameList, int kind, const IconArgs& args);
@@ -180,6 +181,16 @@ public:
     ~OwnLists();
     OwnLists(const OwnLists&) = delete;
     OwnLists& operator=(const OwnLists&) = delete;
+};
+
+// While one is alive, what this thread records into one of the game's lists goes into it and its mirror as always, and nobody who listens to
+// the lists is told: the pieces of an enemy, drawn where its own draw was (SetWreckEvent). Drawing only: no targets, no clears.
+class PassOn {
+public:
+    PassOn();
+    ~PassOn();
+    PassOn(const PassOn&) = delete;
+    PassOn& operator=(const PassOn&) = delete;
 };
 
 struct Stats {

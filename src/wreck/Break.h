@@ -707,32 +707,32 @@ private:
         for (const Node& n : node) ++perBody[static_cast<size_t>(n.body)];
         std::vector<float> to(node.size());
         for (;;) {
-            int small = -1;
+            int least_ = -1;  // (not "small": a macro of windows.h)
             for (int i = 0; i < static_cast<int>(node.size()); ++i)
-                if (node[i].up < 0 && perBody[static_cast<size_t>(node[i].body)] > 1 && (small < 0 || node[i].mass < node[small].mass)) small = i;
-            if (small < 0 || (node[small].mass >= least * p_->mass && count <= most)) break;
+                if (node[i].up < 0 && perBody[static_cast<size_t>(node[i].body)] > 1 && (least_ < 0 || node[i].mass < node[least_].mass)) least_ = i;
+            if (least_ < 0 || (node[least_].mass >= least * p_->mass && count <= most)) break;
             std::fill(to.begin(), to.end(), 0.0f);
             for (const Edge& e : link) {
                 const int a = of(e.a), b = of(e.b);
                 if (a == b) continue;
-                if (a == small) to[b] += e.strength;
-                if (b == small) to[a] += e.strength;
+                if (a == least_) to[b] += e.strength;
+                if (b == least_) to[a] += e.strength;
             }
             int best = -1;
             float score = -1e18f;
             for (int i = 0; i < static_cast<int>(node.size()); ++i) {
-                if (i == small || node[i].up >= 0 || node[i].body != node[small].body) continue;
-                const float s = to[i] > 0 ? to[i] : -1 - Gap(node[i].lo, node[i].hi, node[small].lo, node[small].hi);
+                if (i == least_ || node[i].up >= 0 || node[i].body != node[least_].body) continue;
+                const float s = to[i] > 0 ? to[i] : -1 - Gap(node[i].lo, node[i].hi, node[least_].lo, node[least_].hi);
                 if (s > score) {
                     score = s;
                     best = i;
                 }
             }
-            node[small].up = best;
-            node[best].mass += node[small].mass;
-            node[best].lo = Least(node[best].lo, node[small].lo);
-            node[best].hi = Most(node[best].hi, node[small].hi);
-            --perBody[static_cast<size_t>(node[small].body)];
+            node[least_].up = best;
+            node[best].mass += node[least_].mass;
+            node[best].lo = Least(node[best].lo, node[least_].lo);
+            node[best].hi = Most(node[best].hi, node[least_].hi);
+            --perBody[static_cast<size_t>(node[least_].body)];
             --count;
         }
         std::vector<int> number(node.size(), -1);

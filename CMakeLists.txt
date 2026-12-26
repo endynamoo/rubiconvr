@@ -839,11 +839,16 @@ target_sources(rubiconvr PRIVATE src/effect/SwordEffect.cpp src/effect/PipelineB
 rv_selftest(sword_effect_selftest SOURCES src/effect/PipelineBook.cpp src/bridge/Addresses.cpp)
 # The enemies' draws (docs/WRECK.md): behind rubiconvr_wreck.txt. Pure parts: whose a draw is, a vertex by its input layout, who is in the
 # world (wreck/EnemyDraws.h, Roster.h). The running module on WARP, on the list mirror's own hooks, against a made-up game.
-target_sources(rubiconvr PRIVATE src/wreck/EnemyMesh.cpp src/wreck/MeshCopy.cpp)
-rv_selftest(enemy_mesh_selftest SAFETYHOOK SOURCES src/wreck/EnemyMesh.cpp src/wreck/MeshCopy.cpp src/effect/PipelineBook.cpp src/render/ListMirror.cpp
+target_sources(rubiconvr PRIVATE src/wreck/EnemyMesh.cpp src/wreck/MeshCopy.cpp src/wreck/PieceBuffers.cpp src/wreck/WreckPass.cpp src/wreck/WreckDraw.cpp)
+rv_selftest(enemy_mesh_selftest SAFETYHOOK SOURCES src/wreck/EnemyMesh.cpp src/wreck/MeshCopy.cpp src/wreck/PieceBuffers.cpp src/effect/PipelineBook.cpp src/render/ListMirror.cpp
     src/bridge/Addresses.cpp)
 target_compile_definitions(enemy_mesh_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(enemy_mesh_selftest PRIVATE d3d12 dxgi dxguid winmm d3dcompiler)
+# One of them taken, and drawn in pieces by the game's own draws (wreck/PieceMesh.h): against its mesh and bones, and the pictures of both eyes.
+rv_selftest(enemy_pieces_selftest SAFETYHOOK SOURCES src/wreck/EnemyMesh.cpp src/wreck/MeshCopy.cpp src/wreck/PieceBuffers.cpp src/wreck/WreckPass.cpp src/effect/PipelineBook.cpp
+    src/render/ListMirror.cpp src/bridge/Addresses.cpp)
+target_compile_definitions(enemy_pieces_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(enemy_pieces_selftest PRIVATE d3d12 dxgi dxguid winmm d3dcompiler)
 rv_selftest(blade_draw_selftest SOURCES src/blade/BladePass.cpp src/common/Log.cpp)
 target_compile_definitions(blade_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(blade_draw_selftest PRIVATE d3d12 dxgi)

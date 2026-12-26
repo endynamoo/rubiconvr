@@ -8,7 +8,8 @@ what is its mesh, and can it be drawn in pieces. A hook in the game's exe is not
 
 Tags: **[live]** seen in our own run logs, **[static]** read in the exe on disk, **[offline]** proven by `enemy_mesh_selftest`, **[guess]** none of these.
 
-**Status: stage 1, a read-only probe, is built and self-tested. It has not run in the game yet.** Nothing is cut or drawn.
+**Status: the probe, the taking of a body and the drawing in pieces are built and self-tested. None of it has run in the game yet.** `probe` is for the first live run;
+`pieces` switches the taking and drawing on, and nothing calls it yet but the self-test.
 
 ## What is known
 
@@ -31,6 +32,10 @@ them (`EnemyDraws.h WhoseAre`, `Roster.h`). The first entry must be in reach: be
 
 What this cannot tell apart [guess]: two enemies of one kind that stand in one another. For a kill that does not matter much.
 
+**A crate is not a part.** Whatever stands near an enemy is as near to its feet as its own parts. So every metre an enemy goes it is asked which meshes went along and which
+stayed where they were. Until a mesh has gone along once it is no part, where enemies of that kind were seen to move. Of one that never moves only this much is known: that the
+same mesh is not drawn anywhere else, where nobody is. A single thing right beside a turret could be taken for a part of it [guess].
+
 ## The probe
 
 `rubiconvr_wreck.txt` next to the game's exe, **there before the game starts** (the pipelines have to be noted as they are made). Its words are read again live.
@@ -41,7 +46,11 @@ It needs native stereo's hooks (`rubiconvr_native.txt`, as shipped).
 | `probe` | looks and writes to the log; changes nothing |
 | `copy` | ... and copies each kind's meshes out of the card's memory once, and says what they are |
 | `range <m>` | how far off enemies are looked at, 200 |
+| `pieces` | the meshes and poses of the enemies near are kept ready, and one of them can be drawn in pieces (below). Needs no `probe`, and says little in the log |
+| `way recorded\|submitted` | for tests: how a dead one's draws are told from others'. Without it what the draws themselves say decides |
 | `off` | |
+
+The file is shared: a line that begins with a word of the break, the motion or the watch on deaths is passed over here.
 
 **How it looks.** The recording threads note a few draws a frame: up to 64 of meshes not known, 700 of meshes known to be an enemy's (in 3 frames of 16; in every frame
 while a dead one is watched). At the submit the first bytes of their constants are copied out of upload memory. Our own thread says whose they are. No enemy
@@ -81,16 +90,93 @@ address. No resource of the game's is touched or held.
 4. The same with an AC, in the test hangar or an arena.
 5. Add the word `copy` to the file while the game runs. 20 s near the same kinds of enemies.
 
+# A body taken, and drawn in pieces
+
+```cpp
+Body body;  TakeSay say;
+Take(handle, &body, &say);          // alive or dead; say.poseMs: when that frame was; say.why when there is none
+... Prepare, Break ...              // "The break and the motion", below
+Show(broken, &why);                 // its draws are the pieces from the next frame on
+Move(handle, rigid, n, age);        // every frame; age: the world's seconds since the death, by which the cuts cool
+HowShown(handle);                   // in how many frames the game drew it for us, and when last
+Drop(handle);                       // the game's again: Rose(), or an end. Drop(handle, true): its pieces are gone, its body stays hidden
+```
+
+From threads of ours, not from the game's: `Take` copies the meshes, `Show` builds and waits for a copy to the card, some milliseconds each. Without a `Move` for three seconds the
+draws are the game's again, so `Move` has to go on in a pause too. A scene, a menu that ends the sortie, the player gone: everything is let go.
+
+**Taken.** While an enemy is near, its meshes are copied out one by one and its poses are read some five times a second; once it is dead, in every frame. A pose counts only when it is whole: all
+its draws of one frame, each with all its bones. An enemy must have been in sight for about a second. The same gun in both hands is two parts. [offline] to 0.13 mm.
+The first pose from after a death is there some five frames later; until then `Take` gives the last one of the living, a fifth of a second old at most (`say.poseMs`). One that has been dead for more
+than some twenty seconds is not followed any more.
+
+## Drawn in pieces
+
+**One draw stays one draw.** The game's shader moves each vertex by the rows of the palette that its joints name. So a piece needs no draw of its own: its vertices name rows of their own, and in
+those rows stand the bones as they were at the death, moved with the piece. The vertices and indices are ours, on the card; the pipeline, the textures, the light, the shadows and the passes
+are the game's (`PieceMesh.h`, `PieceSwap.h`).
+
+- The rows go into the game's own buffer at the submit, as `render/Palette.*` does with the player's arms [live, run72]. It has room for more rows than the mesh uses: 38 of 64, 106 of 128,
+  7 of 10 [live, run62]. A joint of one piece keeps its row; a joint of several gets a free one for each. When the room runs out, a piece's least used joints are folded into its main one: the
+  vertices stay where they are.
+- **The motion vectors:** the bones of the frame before are ours too, whether the game keeps that frame's buffer or copies them anew. In the very first frame they are the game's, but for the new rows.
+- **Both eyes:** native stereo replays the same list with the same rows.
+- **Both sides:** where the pipeline leaves out what is seen from behind, every triangle is there twice, once turned round. The light on such a back is that of its front.
+- The body under them goes on burning and toppling in the game's own bones. The pieces do not.
+- A new vertex is put where the cut made it, on its strongest bone alone.
+
+**Whose is this draw?** Several enemies share the mesh. Two ways, and the draws themselves say which (`As the draw was recorded` in the probe's log):
+
+| | when | how |
+|---|---|---|
+| (a) | the bones are there as the draw is recorded | they are read and held against where that body's bones were in the last frame. His: ours is recorded in its place. Another's: untouched |
+| (b) | they come later | both are recorded, each under a condition (`SetPredication`); at the submit the bones say whose it is, and one of the two is let through. This way is right in either case, (a) is cheaper |
+
+**When in doubt** the game's draw stays: bones not reachable, a pass not looked at yet (it is, in the next frame), a condition of the game's own in the list. A pass whose vertices are not the ones the
+pieces were made of is left without that body.
+
+## Our own painter
+
+`WreckPass.*` (the card), `WreckDraw.*` (both finished eyes, beside the sword and the magazines, under them):
+
+- **The faces of the cuts:** white-hot, orange, dark metal after some three seconds; the rim cools last. Hidden by the scene's depth.
+- **The pieces, when the game does not draw that body in a frame**, from that very frame on: after the explosion, or where the game leaves it out because the place it died at is out of view. Plain
+  metal with soot, in the colour the game showed the body in last: eight small patches of the picture are read back while it still does.
+
+Not there: the game's textures on these pieces, a shadow of theirs, a glow around the hot faces, smooth edges.
+
+## What is still open
+
+| | |
+|---|---|
+| Are an enemy's bones bound as the player's, in three rows of world space | the probe. Any other form: `Take` never finds it whole |
+| Are the places of the vertices plain floats | the probe. In a normalised format a new vertex may not fit: `Show` says so |
+| A pass that reads other vertices (a shadow mesh of its own) | the probe's `passes`; the pieces would have no shadow |
+| What the game puts there at the explosion | the probe. A wreck of the game's own beside our pieces would have to be left out as well |
+| Another level of detail after the break | its draws are the game's: a whole body beside the pieces |
+
 ## Its cost
 
-[offline, 270 draws a list, Windows' software device] 27 ns a call on the recording threads, 0.002 ms a frame at the submits, 0.01 ms a frame on our own thread. A
+| The pieces, a frame | |
+|---|---|
+| on the recording threads | 2 microseconds a draw [offline]. An enemy AC may have 100 draws: 0.2 ms, spread over the threads |
+| at the submits | 0.2 microseconds a draw way (a), 0.5 way (b), more with more bones |
+| at Present | 0.002 ms |
+| the card | that enemy's own draws, with twice the triangles |
+| our painter | 0.014 ms an eye at 320 x 180 on this PC's card [offline]; the headset's size is not measured |
+
+The probe: [offline, 270 draws a list, Windows' software device] 27 ns a call on the recording threads, 0.002 ms a frame at the submits, 0.01 ms a frame on our own thread. A
 mission has some 20,000 calls a frame on up to eight threads, of which about half concern it: 0.2 to 0.5 ms a frame, spread over them [guess]. The log has the real number.
 
 ## In the code
 
 `src/wreck/EnemyDraws.h` (matrices, whose, vertices; pure), `Roster.h` (who is in the world; pure), `EnemyMesh.cpp` (the module), `MeshCopy.cpp`; the calls come from
-`render/ListMirror.h SetWreckEvent`, `render/NsProbe.cpp HkEcl`, `render/PresentHook.cpp`. `effect/PipelineBook.*` keeps the input layouts. Self-test:
-`enemy_mesh_selftest`, with a made-up game on Windows' software device (`tests/wreck_rig.h`).
+`render/ListMirror.h SetWreckEvent`, `render/NsProbe.cpp HkEcl`, `render/PresentHook.cpp`; the painter's from `render/NsReplay.cpp`. `effect/PipelineBook.*` keeps the input layouts.
+`EnemyMesh.cpp` is one module in several files: `DrawsHeard.h` (what the game's threads keep), `PieceSwap.h` (draws made ours), `PiecesKept.h` and `EnemyStudy.h` (our own thread).
+
+Self-tests, both with a made-up game on Windows' software device (`tests/wreck_rig.h`): `enemy_mesh_selftest` (the probe) and `enemy_pieces_selftest` (the body against the game's own mesh and bones;
+the pictures and the motion of both eyes against the pieces drawn by themselves; the whole way from `Take` through the real break and motion to the cold faces). The second one with `--png <folder>`,
+`--gpu` on this PC's card, `--debug` for our own lists under Direct3D's debug layer.
 
 # The break and the motion
 

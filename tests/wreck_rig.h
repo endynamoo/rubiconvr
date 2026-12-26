@@ -40,6 +40,32 @@ inline void Check(bool ok, const std::string& what) {
     if (!ok) ++g_failures;
 }
 
+// A crash says where: the module and the way there, as offsets for the linker's map or a debugger.
+inline LONG WINAPI Crashed(EXCEPTION_POINTERS* e) {
+    std::printf("CRASHED: %08lX at ", e->ExceptionRecord->ExceptionCode);
+    void* at[24] = {};
+    auto say = [](void* p) {
+        HMODULE m = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(p), &m) && m) GetModuleFileNameA(m, name, MAX_PATH);
+        const char* s = std::strrchr(name, '\\');
+        std::printf("%s+0x%llX ", s ? s + 1 : name, static_cast<unsigned long long>(reinterpret_cast<uint64_t>(p) - reinterpret_cast<uint64_t>(m)));
+    };
+    say(e->ExceptionRecord->ExceptionAddress);
+    if (e->ExceptionRecord->NumberParameters > 1) std::printf("(%s 0x%llX)", e->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading", static_cast<unsigned long long>(e->ExceptionRecord->ExceptionInformation[1]));
+    std::printf("\n  by way of ");
+    const USHORT n = CaptureStackBackTrace(0, 24, at, nullptr);
+    for (USHORT i = 0; i < n; ++i) say(at[i]);
+    std::printf("\n");
+    std::fflush(stdout);
+    TerminateProcess(GetCurrentProcess(), 3);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+inline void SayCrashes() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    SetUnhandledExceptionFilter(&Crashed);
+}
+
 // ---- The stand-ins ---------------------------------------------------------------------------------------------------------
 
 inline bool g_verbose = false;
@@ -222,9 +248,16 @@ struct Body {
     V3 at, speed;
     float yaw = 0, fall = 0;
     bool mine = false, drawn = true, still = false;
+    std::vector<V3> aside;  // by mesh: where it hangs on the body
     uint64_t deadMs = 0, goneMs = 0;
     // Its bones as bound this frame and the last: bind -> world.
     std::vector<std::vector<M34>> now, before;
+    std::vector<uint64_t> nowVa;
+    std::vector<std::vector<std::vector<M34>>> history;  // by frame, the newest last
+};
+struct Picture {
+    std::vector<uint8_t> rgba;    // the first target: 320 x 180
+    std::vector<float> motion;    // the second: how far each point went since the last frame, metres, and 1 where something is
 };
 
 struct Game {
@@ -235,7 +268,19 @@ struct Game {
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> view, shadow;
     ComPtr<ID3D12DescriptorHeap> heap, rtvs, dsvs;
-    ComPtr<ID3D12Resource> ring, colour[3], depth, shadowMap;
+    ComPtr<ID3D12Resource> ring, colour[3], depth, shadowMap, readback;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT print[2]{};
+    ComPtr<ID3D12CommandAllocator> ownAlloc;
+    ComPtr<ID3D12GraphicsCommandList> ownList;
+    bool sameBefore = false;  // the last frame's bones are bound where that frame had them, not copied anew
+    bool pipelined = false;   // the shadows' list is submitted before the picture's is recorded
+    bool shared = false;      // all meshes of a body with as many bones read one palette
+    uint64_t sceneVa = 0;
+    V3 head{0, 8, 0};         // the eye, from the player's feet
+    V3 eyeAt;
+    uint64_t mirrored = 0;
+    bool culled = false;      // the pipelines leave out what is seen from behind (before Open)
+    ComPtr<ID3D12Resource> finished;  // the picture as it goes to the headset, in the PRESENT state
     ComPtr<ID3D12Fence> fence;
     uint64_t value = 0;
     uint64_t frame = 0;
@@ -246,6 +291,7 @@ struct Game {
     double t = 0;
     bool late = false;    // the bones are written after the lists are recorded, just before they are submitted
     std::vector<std::pair<uint64_t, std::vector<uint8_t>>> owed;
+    std::vector<std::pair<UINT, Cbv>> owedSlots;
     std::function<void()> beforeSubmit;
 
     ComPtr<ID3D12Resource> Buffer(D3D12_HEAP_TYPE type, uint64_t bytes) {
@@ -272,10 +318,30 @@ struct Game {
         return r;
     }
 
+    bool hardware = false;    // this PC's own card instead of the software device
+    bool debug = false;       // Direct3D's debug layer
+    // What the debug layer had to say: errors, the first few written out.
+    int Errors() {
+        ComPtr<ID3D12InfoQueue> q;
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(&q)))) return -1;
+        int errors = 0;
+        for (UINT64 i = 0; i < q->GetNumStoredMessages(); ++i) {
+            SIZE_T size = 0;
+            q->GetMessage(i, nullptr, &size);
+            std::vector<char> buf(size);
+            auto* m = reinterpret_cast<D3D12_MESSAGE*>(buf.data());
+            if (FAILED(q->GetMessage(i, m, &size)) || (m->Severity != D3D12_MESSAGE_SEVERITY_ERROR && m->Severity != D3D12_MESSAGE_SEVERITY_CORRUPTION)) continue;
+            if (errors++ < 12) std::printf("      D3D12 debug layer: %s\n", m->pDescription);
+        }
+        return errors;
+    }
+
     bool Open() {
         ComPtr<IDXGIFactory4> factory;
         ComPtr<IDXGIAdapter> warp;
-        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))) || FAILED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))))
+        ComPtr<ID3D12Debug> layer;
+        if (debug && SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&layer)))) layer->EnableDebugLayer();
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || (!hardware && FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)))) || FAILED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))))
             return false;
         const D3D12_COMMAND_QUEUE_DESC qd{D3D12_COMMAND_LIST_TYPE_DIRECT, 0, D3D12_COMMAND_QUEUE_FLAG_NONE, 0};
         if (FAILED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue))) || FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) return false;
@@ -301,17 +367,20 @@ cbuffer Scene : register(b0) { row_major float4x4 toClip; float4 eye; };
 cbuffer Own : register(b1) { row_major float3x4 own; };
 cbuffer Bones : register(b2) { row_major float3x4 bone[128]; };
 struct In { float3 p : POSITION; float4 n : NORMAL; uint4 j : BLENDINDICES; float4 w : BLENDWEIGHT; float2 uv : TEXCOORD0; };
-struct Out { float4 p : SV_POSITION; float3 n : NORMAL; };
+cbuffer Before : register(b3) { row_major float3x4 was[128]; };
+struct Out { float4 p : SV_POSITION; float3 n : NORMAL; float3 went : WENT; };
 Out VSMain(In i) {
     float4 p = float4(i.p, 1);
     float3 q = mul(bone[i.j.x], p) * i.w.x + mul(bone[i.j.y], p) * i.w.y + mul(bone[i.j.z], p) * i.w.z + mul(bone[i.j.w], p) * i.w.w;
     Out o;
     o.p = mul(float4(q - eye.xyz, 1), toClip);
     o.n = i.n.xyz;
+    float3 q0 = mul(was[i.j.x], p) * i.w.x + mul(was[i.j.y], p) * i.w.y + mul(was[i.j.z], p) * i.w.z + mul(was[i.j.w], p) * i.w.w;
+    o.went = q - q0;
     return o;
 }
 struct Targets { float4 a : SV_TARGET0; float4 b : SV_TARGET1; float4 c : SV_TARGET2; };
-Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = 1; t.c = 0; return t; }
+Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = float4(i.went, 1); t.c = 0; return t; }
 )";
         if (FAILED(D3DCompile(hlsl, sizeof(hlsl) - 1, nullptr, nullptr, nullptr, "VSMain", "vs_5_0", 0, 0, &vs, &err)) || FAILED(D3DCompile(hlsl, sizeof(hlsl) - 1, nullptr, nullptr, nullptr, "PSMain", "ps_5_0", 0, 0, &ps, &err))) {
             std::printf("      %s\n", err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
@@ -331,7 +400,7 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = 1; t.c = 0; 
         d.SampleMask = ~0u;
         d.SampleDesc.Count = 1;
         d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        d.RasterizerState.CullMode = culled ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
         d.RasterizerState.DepthClipEnable = TRUE;
         for (auto& b : d.BlendState.RenderTarget) b.RenderTargetWriteMask = 15;
         d.DepthStencilState.DepthEnable = TRUE;
@@ -339,7 +408,8 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = 1; t.c = 0; 
         d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER;
         d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
         d.NumRenderTargets = 3;
-        d.RTVFormats[0] = d.RTVFormats[1] = d.RTVFormats[2] = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.RTVFormats[0] = d.RTVFormats[2] = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.RTVFormats[1] = DXGI_FORMAT_R32G32B32A32_FLOAT;
         if (FAILED(device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&view)))) return false;
         rv::effect::book::Made(&d, view.Get());
         d.PS = {};
@@ -359,19 +429,160 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = 1; t.c = 0; 
         ringVa = ring->GetGPUVirtualAddress();
         const UINT rs = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV), ds = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
         for (UINT k = 0; k < 3; ++k) {
-            colour[k] = Texture(DXGI_FORMAT_R8G8B8A8_UNORM, 320, 180, false);
+            colour[k] = Texture(k == 1 ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM, 320, 180, false);
             const D3D12_CPU_DESCRIPTOR_HANDLE at{rtvs->GetCPUDescriptorHandleForHeapStart().ptr + k * rs};
             device->CreateRenderTargetView(colour[k].Get(), nullptr, at);
             targets[k] = {at.ptr, 320, 180, DXGI_FORMAT_R8G8B8A8_UNORM};
         }
-        depth = Texture(DXGI_FORMAT_D32_FLOAT, 320, 180, true);
-        shadowMap = Texture(DXGI_FORMAT_D32_FLOAT, 256, 256, true);
+        depth = Texture(DXGI_FORMAT_R32_TYPELESS, 320, 180, true);
+        shadowMap = Texture(DXGI_FORMAT_R32_TYPELESS, 256, 256, true);
         const SIZE_T d0 = dsvs->GetCPUDescriptorHandleForHeapStart().ptr;
-        device->CreateDepthStencilView(depth.Get(), nullptr, {d0});
-        device->CreateDepthStencilView(shadowMap.Get(), nullptr, {d0 + ds});
+        D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
+        dv.Format = DXGI_FORMAT_D32_FLOAT;
+        dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+        device->CreateDepthStencilView(depth.Get(), &dv, {d0});
+        device->CreateDepthStencilView(shadowMap.Get(), &dv, {d0 + ds});
+        finished = Texture(DXGI_FORMAT_R8G8B8A8_UNORM, 320, 180, false);
         targets[3] = {d0, 320, 180, DXGI_FORMAT_D32_FLOAT};
         targets[4] = {d0 + ds, 256, 256, DXGI_FORMAT_D32_FLOAT};
-        return colour[2] && depth && shadowMap;
+        UINT64 total = 0;
+        for (int k = 0; k < 2; ++k) {
+            const D3D12_RESOURCE_DESC rdsc = colour[k]->GetDesc();
+            UINT64 size = 0;
+            device->GetCopyableFootprints(&rdsc, 0, 1, total, &print[k], nullptr, nullptr, &size);
+            total = (total + size + 511) & ~511ull;
+        }
+        readback = Buffer(D3D12_HEAP_TYPE_READBACK, total);
+        device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&ownAlloc));
+        device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, ownAlloc.Get(), nullptr, IID_PPV_ARGS(&ownList));
+        ownList->Close();
+        return colour[2] && depth && shadowMap && readback && ownList;
+    }
+
+    // The first target as a finished picture; `paint` draws onto it; and what is on it then.
+    template <class Fn>
+    Picture Finish(Fn&& paint) {
+        auto one = [&](ID3D12Resource* from, ID3D12Resource* to, D3D12_RESOURCE_STATES fromIs, D3D12_RESOURCE_STATES toIs, D3D12_RESOURCE_STATES after) {
+            const lm::OwnLists own;
+            ownAlloc->Reset();
+            ownList->Reset(ownAlloc.Get(), nullptr);
+            D3D12_RESOURCE_BARRIER b[2]{};
+            b[0].Transition = {from, 0, fromIs, D3D12_RESOURCE_STATE_COPY_SOURCE}, b[1].Transition = {to, 0, toIs, D3D12_RESOURCE_STATE_COPY_DEST};
+            ownList->ResourceBarrier(2, b);
+            ownList->CopyResource(to, from);
+            b[0].Transition = {from, 0, D3D12_RESOURCE_STATE_COPY_SOURCE, fromIs}, b[1].Transition = {to, 0, D3D12_RESOURCE_STATE_COPY_DEST, after};
+            ownList->ResourceBarrier(2, b);
+            ownList->Close();
+            ID3D12CommandList* lists[] = {ownList.Get()};
+            queue->ExecuteCommandLists(1, lists);
+            Wait();
+        };
+        one(colour[0].Get(), finished.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, began ? D3D12_RESOURCE_STATE_PRESENT : D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+        began = true;
+        {
+            const lm::OwnLists own;
+            paint(finished.Get());
+            Wait();
+        }
+        const Picture was = Read();  // (the motion is the game's)
+        one(finished.Get(), colour[0].Get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        Picture p = Read();
+        p.motion = was.motion;
+        return p;
+    }
+    bool began = false;
+
+    // What stands in the targets.
+    Picture Read() {
+        const lm::OwnLists own;
+        ownAlloc->Reset();
+        ownList->Reset(ownAlloc.Get(), nullptr);
+        for (int k = 0; k < 2; ++k) {
+            D3D12_RESOURCE_BARRIER b{};
+            b.Transition = {colour[k].Get(), 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
+            ownList->ResourceBarrier(1, &b);
+            D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+            to.pResource = readback.Get(), to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, to.PlacedFootprint = print[k];
+            from.pResource = colour[k].Get();
+            ownList->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+            std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+            ownList->ResourceBarrier(1, &b);
+        }
+        ownList->Close();
+        ID3D12CommandList* lists[] = {ownList.Get()};
+        queue->ExecuteCommandLists(1, lists);
+        Wait();
+        Picture p;
+        p.rgba.resize(320 * 180 * 4), p.motion.resize(320 * 180 * 4);
+        uint8_t* at = nullptr;
+        readback->Map(0, nullptr, reinterpret_cast<void**>(&at));
+        for (UINT y = 0; y < 180; ++y) {
+            std::memcpy(p.rgba.data() + y * 320 * 4, at + print[0].Offset + static_cast<size_t>(y) * print[0].Footprint.RowPitch, 320 * 4);
+            std::memcpy(p.motion.data() + y * 320 * 4, at + print[1].Offset + static_cast<size_t>(y) * print[1].Footprint.RowPitch, 320 * 16);
+        }
+        readback->Unmap(0, nullptr);
+        return p;
+    }
+    // The scene's constants for an eye `aside` metres to the right.
+    void Eye(float aside) {
+        float at[4] = {eyeAt.x + aside, eyeAt.y, eyeAt.z, 1};
+        std::memcpy(ringCpu + (sceneVa - ringVa) + 64, at, sizeof(at));
+    }
+    // The same lists again for the other eye, as native stereo does (render/NsReplay.cpp).
+    Picture OtherEye(float aside) {
+        Eye(aside);
+        for (int k = 0; k < 2; ++k) {
+            void* m = lm::Take(list[k].Get());
+            if (!m) continue;
+            ++mirrored;
+            ID3D12CommandList* lists[] = {static_cast<ID3D12CommandList*>(m)};
+            {
+                const lm::OwnLists own;
+                queue->ExecuteCommandLists(1, lists);
+                Wait();
+            }
+            lm::Release(&m, 1, fence.Get(), value);
+        }
+        Picture p = Read();
+        Eye(0);
+        return p;
+    }
+    // A picture of these alone, drawn with nobody looking on: what it ought to be. `slot`: each one's table.
+    Picture Ought(const std::vector<std::pair<const Mesh*, UINT>>& all, float aside) {
+        Eye(aside);
+        {
+            const lm::OwnLists own;
+            ownAlloc->Reset();
+            ownList->Reset(ownAlloc.Get(), view.Get());
+            Begin(ownList.Get(), 1);
+            for (const auto& x : all) Draw(ownList.Get(), *x.first, x.second);
+            ownList->Close();
+            ID3D12CommandList* lists[] = {ownList.Get()};
+            queue->ExecuteCommandLists(1, lists);
+            Wait();
+        }
+        Picture p = Read();
+        Eye(0);
+        return p;
+    }
+    void Begin(ID3D12GraphicsCommandList* l, int which) {
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvs->GetCPUDescriptorHandleForHeapStart();
+        const D3D12_CPU_DESCRIPTOR_HANDLE dsv[2] = {{targets[4].handle}, {targets[3].handle}};
+        ID3D12DescriptorHeap* heaps[] = {heap.Get()};
+        l->SetDescriptorHeaps(1, heaps);
+        const UINT w = which ? 320u : 256u, h = which ? 180u : 256u;
+        const D3D12_VIEWPORT vp{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
+        const D3D12_RECT rc{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
+        l->RSSetViewports(1, &vp);
+        l->RSSetScissorRects(1, &rc);
+        l->OMSetRenderTargets(which ? 3 : 0, which ? &rtv : nullptr, which != 0, &dsv[which]);
+        l->ClearDepthStencilView(dsv[which], D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
+        const float black[4] = {};
+        if (which)
+            for (UINT k = 0; k < 3; ++k) l->ClearRenderTargetView({targets[k].handle}, black, 0, nullptr);
+        l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        l->SetGraphicsRootSignature(root.Get());
+        l->SetGraphicsRootConstantBufferView(0, sceneVa);
     }
 
     void Wait() {
@@ -440,19 +651,36 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = 1; t.c = 0; 
     // The slot of this body's table for this mesh, made once a frame.
     UINT Table(Body& b, size_t k) {
         const Mesh& m = *b.mesh[k];
-        if (b.now.size() < b.mesh.size()) b.now.resize(b.mesh.size()), b.before.resize(b.mesh.size());
+        if (b.now.size() < b.mesh.size()) b.now.resize(b.mesh.size()), b.before.resize(b.mesh.size()), b.nowVa.resize(b.mesh.size());
         b.before[k] = b.now[k];
+        const uint64_t lastVa = b.nowVa[k];
         b.now[k] = Pose(b, m, t);
+        if (k < b.aside.size())
+            for (M34& x : b.now[k]) x = Mul(Turned({0, 1, 0}, 0, {0, 0, 0}, b.aside[k]), x);
         if (b.before[k].empty()) b.before[k] = b.now[k];
-        const float own[12] = {1, 0, 0, b.at.x, 0, 1, 0, b.at.y, 0, 0, 1, b.at.z};
+        return Bind(b.now[k], b.before[k], b.at, sameBefore ? lastVa : 0, shared && k && b.now[k].size() == b.now[k - 1].size() && std::memcmp(b.now[k].data(), b.now[k - 1].data(), b.now[k].size() * sizeof(M34)) == 0 ? b.nowVa[k - 1] : 0, &b.nowVa[k]);
+    }
+    // A table with these bones, and those of the frame before.
+    UINT Bind(const std::vector<M34>& now, const std::vector<M34>& before, V3 at, uint64_t beforeVa = 0, uint64_t nowVa = 0, uint64_t* va = nullptr) {
+        const float own[12] = {1, 0, 0, at.x, 0, 1, 0, at.y, 0, 0, 1, at.z};
         const float other[8] = {0.3f, 0.4f, 0.5f, 0.6f, 0, 1, 2, 3};
-        const size_t bytes = b.now[k].size() * sizeof(M34);
-        const Cbv c[4] = {{Put(own, sizeof(own)), 256}, {Put(b.now[k].data(), bytes), static_cast<uint32_t>((bytes + 255) & ~size_t{255})}, {Put(b.before[k].data(), bytes), static_cast<uint32_t>((bytes + 255) & ~size_t{255})}, {Put(other, sizeof(other)), 256}};
+        // The game's palettes have room for more rows than they use: 512 bytes, 3072, 6144.
+        const size_t bytes = now.size() * sizeof(M34);
+        const uint32_t room = bytes <= 512 ? 512u : bytes <= 3072 ? 3072u : 6144u;
+        auto palette = [&](const std::vector<M34>& p) {
+            std::vector<uint8_t> x(room, 0xCD);  // what lies behind them is anything
+            std::memcpy(x.data(), p.data(), p.size() * sizeof(M34));
+            return Put(x.data(), room);
+        };
+        if (!nowVa) nowVa = palette(now);
+        if (va) *va = nowVa;
+        const Cbv c[4] = {{Put(own, sizeof(own)), 256}, {nowVa, room}, {beforeVa ? beforeVa : palette(before), room}, {Put(other, sizeof(other)), 256}};
         if (slotAt + 4 > kDescriptors) slotAt = 0;
         for (UINT i = 0; i < 4; ++i) {
             const D3D12_CONSTANT_BUFFER_VIEW_DESC d{c[i].va, c[i].size};
             device->CreateConstantBufferView(&d, {heap->GetCPUDescriptorHandleForHeapStart().ptr + static_cast<SIZE_T>(slotAt + i) * step});
-            slots[slotAt + i] = c[i];
+            if (late) owedSlots.push_back({slotAt + i, c[i]});  // (the module's view of the heap; the card's is there)
+            else slots[slotAt + i] = c[i];
         }
         slotAt += 4;
         return slotAt - 4;
@@ -464,7 +692,7 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = 1; t.c = 0; 
         V3 eye{};
         for (Body& b : body) {
             b.at = draws::VAdd(b.at, draws::VMul(b.speed, static_cast<float>(dt)));
-            if (b.mine) eye = draws::VAdd(b.at, {0, 8, 0});
+            if (b.mine) eye = draws::VAdd(b.at, head);
         }
         struct Work {
             const Mesh* mesh;
@@ -480,44 +708,44 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = 1; t.c = 0; 
         scene[16] = eye.x, scene[17] = eye.y, scene[18] = eye.z, scene[19] = 1;
         const float camera[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, eye.x, eye.y, eye.z, 1};
         std::memcpy(scene + 32, camera, sizeof(camera));
-        const uint64_t sceneVa = Put(scene, sizeof(scene));
-        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvs->GetCPUDescriptorHandleForHeapStart();
-        const D3D12_CPU_DESCRIPTOR_HANDLE dsv[2] = {{targets[4].handle}, {targets[3].handle}};
+        sceneVa = Put(scene, sizeof(scene));
+        eyeAt = eye;
+        for (Body& b : body) {
+            if (!b.handle) continue;
+            b.history.push_back(b.now);
+            if (b.history.size() > 96) b.history.erase(b.history.begin());
+        }
         auto record = [&](int which) {
             ID3D12GraphicsCommandList* l = list[which].Get();
             ID3D12CommandAllocator* a = alloc[which][frame % 3].Get();
             a->Reset();
             l->Reset(a, which ? view.Get() : shadow.Get());
-            ID3D12DescriptorHeap* heaps[] = {heap.Get()};
-            l->SetDescriptorHeaps(1, heaps);
-            const UINT w = which ? 320u : 256u, h = which ? 180u : 256u;
-            const D3D12_VIEWPORT vp{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
-            const D3D12_RECT rc{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
-            l->RSSetViewports(1, &vp);
-            l->RSSetScissorRects(1, &rc);
-            l->OMSetRenderTargets(which ? 3 : 0, which ? &rtv : nullptr, which != 0, &dsv[which]);
-            l->ClearDepthStencilView(dsv[which], D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
-            const float black[4] = {};
-            if (which)
-                for (UINT k = 0; k < 3; ++k) l->ClearRenderTargetView({targets[k].handle}, black, 0, nullptr);
-            l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            l->SetGraphicsRootSignature(root.Get());
-            l->SetGraphicsRootConstantBufferView(0, sceneVa);
+            Begin(l, which);
             for (const Work& x : work) Draw(l, *x.mesh, x.slot);
             l->Close();
         };
-        std::thread other(record, 0);
-        record(1);
-        other.join();
-        for (const auto& o : owed) std::memcpy(ringCpu + (o.first - ringVa), o.second.data(), o.second.size());
-        owed.clear();
-        if (beforeSubmit) beforeSubmit();
-        for (int k = 0; k < 2; ++k) {
+        auto submit = [&](int k) {
             ID3D12CommandList* lists[] = {list[k].Get()};
             rv::wreck::OnEcl(queue.Get(), 1, lists, &RawSubmit, &RawSignal);
             order.push_back(k);
             queue->ExecuteCommandLists(1, lists);
+        };
+        if (pipelined) {
+            record(0);
+            submit(0);
+            record(1);
+        } else {
+            std::thread other(record, 0);
+            record(1);
+            other.join();
         }
+        for (const auto& o : owed) std::memcpy(ringCpu + (o.first - ringVa), o.second.data(), o.second.size());
+        owed.clear();
+        for (const auto& o : owedSlots) slots[o.first] = o.second;
+        owedSlots.clear();
+        if (beforeSubmit) beforeSubmit();
+        if (!pipelined) submit(0);
+        submit(1);
         Wait();
         rv::wreck::OnPresent();
     }

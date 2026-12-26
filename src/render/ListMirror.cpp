@@ -151,6 +151,7 @@ constexpr size_t kSlotBundle = SlotOf(offsetof(VT, ExecuteBundle));
 constexpr size_t kSlotSetVb = SlotOf(offsetof(VT, IASetVertexBuffers));
 constexpr size_t kSlotTopology = SlotOf(offsetof(VT, IASetPrimitiveTopology));
 constexpr size_t kSlotMesh = SlotOf(offsetof(VT, DispatchMesh));
+constexpr size_t kSlotPredication = SlotOf(offsetof(VT, SetPredication));
 constexpr size_t kSlotNewBarrier = SlotOf(offsetof(VT, Barrier));
 constexpr size_t kSlotScissors = SlotOf(offsetof(VT, RSSetScissorRects));
 constexpr size_t kSlotClearState = SlotOf(offsetof(VT, ClearState));
@@ -169,6 +170,7 @@ struct Mine {
     GameList* game = nullptr;  // its record; nullptr: it had none when g_gamesSeen was `seen`
     uint32_t seen = 0;
     int ownLists = 0;  // OwnLists alive on this thread
+    int passOn = 0;    // ... and PassOn
 };
 thread_local Mine t_mine;
 
@@ -501,6 +503,8 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             fn(self, kWreckIndexBuffer, {v ? v->BufferLocation : 0, v ? v->SizeInBytes : 0, v ? static_cast<uint64_t>(v->Format) : 0});
         } else if constexpr (Slot == kSlotTopology) {
             fn(self, kWreckTopology, {static_cast<uint64_t>(std::get<0>(args))});
+        } else if constexpr (Slot == kSlotPredication) {
+            fn(self, kWreckPredication, {reinterpret_cast<uint64_t>(std::get<0>(args))});
         }
         return false;
     }
@@ -516,6 +520,7 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
 
     static R STDMETHODCALLTYPE Hk(List* self, A... a) {
         if (t_mine.ownLists > 0) return Orig()(self, a...);
+        if (t_mine.passOn > 0) return Forward(self, a...);
         if constexpr (Slot == kSlotSetRts) {
             SetTargets(self, a...);
         } else if constexpr (Slot == kSlotClearRtv) {
@@ -525,7 +530,7 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             if constexpr (Slot == kSlotDrawIndexed) {
                 if (WreckEvents(self, a...)) return;  // an enemy's draw: recorded nowhere
             } else if constexpr (Slot == kSlotPipeline || Slot == kSlotGfxRootSig || Slot == kSlotGfxCbv || Slot == kSlotGfxSrv || Slot == kSlotGfxTable ||
-                                 Slot == kSlotSetVb || Slot == kSlotSetIb || Slot == kSlotTopology) {
+                                 Slot == kSlotSetVb || Slot == kSlotSetIb || Slot == kSlotTopology || Slot == kSlotPredication) {
                 WreckEvents(self, a...);
             }
             if constexpr (Slot == kSlotScissors) {
@@ -798,6 +803,8 @@ bool Allowed(void* target, const char* what) {
 
 OwnLists::OwnLists() { ++t_mine.ownLists; }
 OwnLists::~OwnLists() { --t_mine.ownLists; }
+PassOn::PassOn() { ++t_mine.passOn; }
+PassOn::~PassOn() { --t_mine.passOn; }
 
 bool Install(void* devicePtr) {
     if (g_installed.exchange(true)) return true;
