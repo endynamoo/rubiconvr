@@ -45,7 +45,7 @@ constexpr uint32_t kFewBytes = 144;        // three matrices: enough to say whos
 constexpr uint32_t kOneBytes = 48;         // ... and of the other places
 constexpr uint32_t kWholeBytes = 12u << 10;
 constexpr uint32_t kHotFrames = 240;       // a draw is an enemy's for so long after it was last seen to be
-constexpr int kMostWatched = 6;            // living enemies whose draws are written down
+constexpr int kMostWatched = 10;           // living enemies whose draws are written down
 
 enum RootKind : uint8_t { kNone, kCbv, kSrv, kTable };
 
@@ -224,6 +224,20 @@ int SiteOf(uint64_t id) {
         uint64_t is = g_store->site[at].id.load(std::memory_order_acquire);
         if (!is && g_store->site[at].id.compare_exchange_strong(is, id, std::memory_order_acq_rel)) is = id;
         if (is == id) return static_cast<int>(at);
+    }
+    // Full there: one that nobody has drawn for some twenty seconds gives way (a mission's scenery goes by for a quarter of an hour).
+    const uint32_t frame = g_frame.load(std::memory_order_relaxed);
+    at = static_cast<size_t>(id) & (kSites - 1);
+    for (int i = 0; i < 32; ++i, at = (at + 1) & (kSites - 1)) {
+        Site& s = g_store->site[at];
+        const uint32_t drawn = s.drawn.load(std::memory_order_relaxed);
+        uint64_t is = s.id.load(std::memory_order_acquire);
+        if (!drawn || frame - drawn < 1500 || !s.id.compare_exchange_strong(is, id, std::memory_order_acq_rel)) continue;
+        s.due = s.hotUntil = s.born = s.drawn = s.looking = 0;
+        s.main = false;
+        s.notNow = 0;
+        s.places.store(0, std::memory_order_relaxed);
+        return static_cast<int>(at);
     }
     return -1;
 }

@@ -634,8 +634,8 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = float4(i.wen
         std::vector<M34> p;
         M34 parent = world;
         for (int k = 0; k < m.bones; ++k) {
-            const float swing = m.bones > 1 && !b.still ? 12.0f * static_cast<float>(std::sin(t * 5 + k + static_cast<double>(b.handle & 7))) : 0.0f;
-            parent = Mul(parent, Turned({0, 0, 1}, k ? swing : 0, m.joint[static_cast<size_t>(k)], {0, 0, 0}));
+            const float swing = b.still ? 0.0f : (m.bones > 1 ? 12.0f : 1.0f) * static_cast<float>(std::sin(t * 5 + k + static_cast<double>(b.handle & 7)));  // (nobody is ever quite still)
+            parent = Mul(parent, Turned({0, 0, 1}, k || m.bones == 1 ? swing : 0, m.joint[static_cast<size_t>(k)], {0, 0, 0}));
             p.push_back(parent);
         }
         return p;

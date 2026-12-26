@@ -38,7 +38,8 @@ void NoteDraw(ListState* l, const lm::IconArgs& a, const DrawId& id, uint64_t ke
 // True: the draw is left out of the game's list; what is there instead is recorded already.
 bool Drew(ListState* l, const lm::IconArgs& a) {
     const Bound& b = l->b;
-    if (!b.ib) return false;
+    // (Sparks, smoke and trails are strips, from another place in memory each frame: no part of anybody, and they filled the table of a mission.)
+    if (!b.ib || b.topology != D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) return false;
     const DrawId id{b.ib, static_cast<uint32_t>(a.a), static_cast<uint32_t>(a.c), static_cast<int32_t>(static_cast<int64_t>(a.d))};
     const uint64_t key = MeshKey(id);
     const int at = SiteOf(Mix(key ^ b.rootSig ^ (b.pso << 1)));
@@ -1036,6 +1037,11 @@ PieceCosts CostsSoFar() {
     return c;
 }
 
+void NotTheirs(uint64_t key) {
+    std::lock_guard lock(g_bannedMutex);
+    if (g_banned.size() < 256) g_banned.push_back(key);
+}
+
 void WholeOnes(std::vector<uint64_t>* handles) {
     handles->clear();
     Kept& k = Keep();
@@ -1048,6 +1054,13 @@ uint64_t PoseTime(uint64_t handle) {
     std::lock_guard lock(k.mutex);
     const auto p = k.pose.find(handle);
     return p == k.pose.end() ? 0 : p->second->ms;
+}
+bool SizeOf(uint64_t handle, float* radius, float* height) {
+    Chars all;
+    if (!g_chars.Read(&all)) return false;
+    for (int i = 0; i < all.n; ++i)
+        if (all.c[i].handle == handle) return *radius = all.c[i].radius, *height = all.c[i].height, true;
+    return false;
 }
 HANDLE FrameBeat() { return g_beat; }
 

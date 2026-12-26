@@ -65,7 +65,10 @@ void Drop(uint64_t handle, bool keepHidden = false);
 
 // Who could be taken now: seen whole, and not in pieces. And the frame a body's pose is from (GetTickCount64; 0: none).
 void WholeOnes(std::vector<uint64_t>* handles);
+// That mesh (Part::key) is no part of an enemy after all: a wall it stands at. It is not taken with one any more.
+void NotTheirs(uint64_t key);
 uint64_t PoseTime(uint64_t handle);
+bool SizeOf(uint64_t handle, float* radius, float* height);  // metres; false: not in the world
 // Set at each of the game's frames, for one waiting thread of ours. Null before Start.
 HANDLE FrameBeat();
 

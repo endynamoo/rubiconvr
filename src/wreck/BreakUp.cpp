@@ -132,6 +132,25 @@ private:
         return true;
     }
 
+    // Nothing of a mech is much larger than the mech: the wall it stands at is no part of it, whatever its bones say. True: there was such a one, and
+    // it is not taken any more.
+    static bool TooLarge(const Body& b, float radius, float height) {
+        const float most = 1.6f * std::max(height, 2 * radius) + 4;
+        bool some = false;
+        for (const Part& p : b.parts) {
+            float far_ = 0;
+            for (size_t i = 0; i < p.bind.size(); i += 1 + p.bind.size() / 400) {  // some hundred points of it say enough
+                const uint16_t j = p.joint[i][0];
+                if (j < p.palette.size()) far_ = std::max(far_, Len(Apply(p.palette[j], p.bind[i])));
+            }
+            if (far_ <= most) continue;
+            some = true;
+            NotTheirs(p.key);
+            Log("breakup: a mesh that reaches %.0f m from enemy %08X (%.0f m high) is no part of it", far_, static_cast<unsigned>(b.handle), height);
+        }
+        return some;
+    }
+
     std::shared_ptr<const Prepared> Known(const Body& b, bool* fresh) {
         const uint64_t model = ModelOf(b);
         *fresh = false;
@@ -156,6 +175,10 @@ private:
             Body b;
             if (!Take(handle, &b)) {
                 seen_[handle] = now - 7000;  // not all of it is read yet: again in a second
+                return;
+            }
+            if (float radius = 0, height = 0; SizeOf(handle, &radius, &height) && TooLarge(b, radius, height)) {
+                seen_[handle] = now - 7000;  // without it, in a second
                 return;
             }
             const double t0 = Seconds();
@@ -199,6 +222,7 @@ private:
             std::snprintf(old, sizeof(old), "its last whole pose is of %llu ms before it died", static_cast<unsigned long long>(d.tickMs - say.poseMs));
             return leave(old);
         }
+        if (TooLarge(body, d.radius, d.height)) return leave("something that stands beside it was taken with it");
         const double t1 = Seconds();
         bool fresh = false;
         const auto known = Known(body, &fresh);

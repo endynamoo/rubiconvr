@@ -64,6 +64,7 @@ struct MeshStory {
     uint32_t same = 0, other = 0, moved = 0;  // as it was recorded the bones were there already, were something else, were bound somewhere else
     float with = 0;               // metres its enemy went while it was seen by it
     int went = 0, stayed = 0;     // ... and whether it went along, asked every metre: a crate that an enemy passes does not
+    int lives = 0, frozen = 0;    // looks at which its bones had changed, by a bit at least; and at which they were the very same a quarter of a second later
     std::vector<M34> palette;     // the newest whole one
     V3 feet;                      // ... and where its enemy stood
     Copied copied = Copied::No;
@@ -81,6 +82,15 @@ struct KindStory {
 };
 // One mesh of one enemy, from frame to frame: the first rows it was drawn with (an enemy may hold the same gun in both hands).
 struct Track {
+    // All of the bones of each draw in a frame, as numbers. A mech is never still: it breathes, sways, aims. What is built into the map is, to the bit.
+    struct Prints {
+        uint32_t frame = 0;
+        uint64_t ms = 0;
+        int n = 0;
+        uint64_t of[8] = {};
+        bool Has(uint64_t p) const { return std::find(of, of + n, p) != of + n; }
+    };
+    Prints prints, printsThen;
     struct Firsts {
         uint32_t frame = 0;
         int n = 0;
@@ -120,6 +130,10 @@ struct DeathStory {
     std::vector<Life> lives;
 };
 
+// Said by whoever has seen a mesh whole (BreakUp.cpp), for the study's own thread.
+std::mutex g_bannedMutex;
+std::vector<uint64_t> g_banned;
+
 class Study {
 public:
     Words words;
@@ -157,6 +171,8 @@ public:
                 ForgetKept();
                 kinds_.clear();
                 counts_.clear();
+                scenery_.clear();
+                banned_.clear();
             }
         }
         people_ = now;
@@ -196,6 +212,9 @@ public:
         for (int i = 0; i < t.seen; ++i) One(t, t.s[i], nowMs);
         if (words.pieces) KeepPoses(nowMs);
         if (tracks_.size() > 4096) tracks_.clear();
+        std::lock_guard lock(g_bannedMutex);
+        for (const uint64_t key : g_banned) banned_.insert(key);
+        g_banned.clear();
     }
 
     // The log, and what is over.
@@ -279,7 +298,7 @@ private:
             const Char& c = kinds_[i].kind;
             if (c.classRva == p.c.classRva && c.apMost == p.c.apMost && c.radius == p.c.radius && c.height == p.c.height) return i;
         }
-        if (kinds_.size() >= 24) return ~size_t{0};
+        if (kinds_.size() >= 48) return ~size_t{0};
         KindStory k;
         k.kind = p.c;
         k.firstMs = nowMs;
@@ -289,6 +308,14 @@ private:
 
     void One(const Haul& t, const Seen& s, uint64_t nowMs) {
         Site& site = g_store->site[s.site];
+        if (const auto still = scenery_.find(s.key); still != scenery_.end()) {  // a part of the map: not looked at again for a while
+            if (nowMs < still->second) {
+                site.hotUntil.store(0, std::memory_order_relaxed);
+                site.due.store(s.frame + 600 + (static_cast<uint32_t>(s.site) & 127), std::memory_order_relaxed);
+                return;
+            }
+            scenery_.erase(still);
+        }
         Hit hit[6];
         int hits = 0;
         bool read = false;
@@ -365,7 +392,7 @@ private:
     MeshStory* MeshOf(KindStory& k, const Seen& s) {
         for (MeshStory& m : k.mesh)
             if (m.key == s.key) return &m;
-        if (k.mesh.size() >= 64) return nullptr;
+        if (k.mesh.size() >= kMostMeshes) return nullptr;
         MeshStory m;
         m.key = s.key;
         m.id = s.id;
@@ -413,6 +440,28 @@ private:
             track.now.n = 0;
         }
         if (track.now.n < 4 && !track.now.Has(first)) std::memcpy(track.now.row[track.now.n++], first, sizeof(first));
+        if (s.whole) {
+            Track::Prints& p = track.prints;
+            if (p.frame != s.frame) {
+                Moves(track, *m, nowMs);
+                p = {s.frame, nowMs, 0, {}};
+            }
+            uint64_t h = 1469598103934665603ull;
+            const uint8_t* bones = t.data + hit[0].blob->at;
+            for (size_t i = 0, n = hit[0].blob->got / 8; i < n; ++i) {
+                uint64_t v;
+                std::memcpy(&v, bones + i * 8, 8);
+                h = (h ^ v) * 1099511628211ull;
+                h ^= h >> 29;
+            }
+            if (p.n < 8 && !p.Has(h)) p.of[p.n++] = h;
+            if (m->frozen >= 3 && !m->lives && !m->went && !Kin(k, *m)) {  // built into the map: its place is somebody else's
+                scenery_[s.key] = nowMs + 20000;
+                if (scenery_.size() > 20000) scenery_.clear();
+                std::erase_if(k.mesh, [&](const MeshStory& o) { return o.key == s.key && deaths_.empty() && o.copied != Copied::Asked; });
+                return;
+            }
+        }
         m->with = std::max(m->with, VLen(VSub(c.at, track.from)));
         for (int i = 0; i < hits; ++i) {
             Spot* spot = nullptr;
@@ -477,12 +526,31 @@ private:
         t.markFeet = t.feet;
         t.markMs = nowMs;
     }
-    // Whether a mesh seen by enemies of this kind is a part of them: it went along when one of them moved. What stands still never does. While
-    // it is not known yet it is none, where the enemies of the kind were seen to move; of one that never moves only this much can be
-    // said: the mesh is not drawn anywhere else, where nobody is.
+    // Its bones since the last look: changed, or the very same? (Of several draws with one mesh, a row of fences: one that is where it was says it.)
+    // In the pause menu nobody breathes: that something stood still counts only while somebody else is seen to move.
+    void Moves(Track& t, MeshStory& m, uint64_t nowMs) {
+        const Track::Prints& p = t.prints;
+        if (!p.n) return;
+        if (!t.printsThen.n) return void(t.printsThen = p);
+        const bool same = std::any_of(p.of, p.of + p.n, [&](uint64_t x) { return t.printsThen.Has(x); });
+        if (same && p.ms - t.printsThen.ms < 250) return;  // a frame or two may well be alike, or the game stands still for a moment
+        if (same && nowMs - p.ms > 2000) return void(t.printsThen = p);
+        if (same && nowMs - livedMs_ > 500) return;
+        if (same) ++m.frozen;
+        else ++m.lives, livedMs_ = nowMs;
+        t.printsThen = p;
+    }
+    static bool Moved(const MeshStory& m) { return m.went || m.stayed ? m.went > 2 * m.stayed : m.lives >= 2 && m.lives > 4 * m.frozen; }
+    // The meshes of one model lie in one index buffer: the hull of a tank that has not moved yet is of the turret that aims.
+    bool Kin(const KindStory& k, const MeshStory& m) const {
+        return std::any_of(k.mesh.begin(), k.mesh.end(), [&](const MeshStory& o) { return o.key != m.key && o.id.ib == m.id.ib && Moved(o) && !banned_.contains(o.key); });
+    }
+    // Whether a mesh seen by enemies of this kind is a part of them. It went along when one of them moved: yes; it stayed: no. While nobody has moved
+    // a metre with it yet, its bones say it: a mech's are never the same for long, those of a wall always. (On the Wall, run102, sixty of the
+    // sixty-four meshes known of the small mechs were houses, and only one in five of them came apart.)
     bool Belongs(const KindStory& k, const MeshStory& m) const {
-        if (m.went || m.stayed) return m.went > 2 * m.stayed;
-        return std::none_of(k.mesh.begin(), k.mesh.end(), [](const MeshStory& o) { return o.went > 2 * o.stayed; }) && !elsewhere_.contains(m.key);
+        if (banned_.contains(m.key)) return false;
+        return Moved(m) || (!m.stayed && Kin(k, m));
     }
 
     // One mesh of an enemy's pose in this frame.
@@ -525,7 +593,7 @@ private:
             c.lately.push_back(std::move(keys));
             if (c.lately.size() > 8) c.lately.erase(c.lately.begin());
             // An enemy that has just come: not all of its meshes are known to be its own yet.
-            if (nowMs - c.sinceMs < 1000 || c.lately.size() < 4) continue;
+            if (nowMs - c.sinceMs < 500 || c.lately.size() < 4) continue;
             std::lock_guard lock(k.mutex);
             const auto had = k.pose.find(handle);
             const Pose* last = had == k.pose.end() ? nullptr : had->second.get();
@@ -823,6 +891,10 @@ private:
     std::unordered_map<uint64_t, Track> tracks_;
     std::unordered_map<uint64_t, uint32_t> frames_;
     std::unordered_map<int, int> misses_;
+    static constexpr size_t kMostMeshes = 400;               // of a kind, what stands beside it with them until it is known to stand
+    uint64_t livedMs_ = 0;                                   // when some mesh's bones were last seen to have changed
+    std::unordered_map<uint64_t, uint64_t> scenery_;         // meshes that never stir, until when that is taken for granted (ms)
+    std::unordered_set<uint64_t> banned_;                    // NotTheirs
     std::unordered_set<uint64_t> elsewhere_;                 // meshes that are also drawn where nobody is
     std::unordered_map<uint64_t, Pose> posing_;             // this frame's, by handle
     std::unordered_map<uint64_t, Counts> counts_;
