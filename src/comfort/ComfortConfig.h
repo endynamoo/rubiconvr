@@ -6,6 +6,7 @@
 //   vignette off|light|medium|strong     shape round|sides|floor     narrow <0..30 degrees a side>
 //   around none|visor|cockpit    clear <0..1>    crosses off|moving|always    horizon off|moving|always
 //   snap <0, 15..90 degrees>     blink on|off    turnspeed <0.2..2>           steady on|off    rumble <0..1>
+//   tint picture|grey|black      blinkhold <20..300 ms>    blinkdark <0.3..1>    (tuning of the view, not on the page)
 //   off
 #include <algorithm>
 #include <cmath>
@@ -95,6 +96,9 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (a == "turnspeed") range(0.2f, 2, &c.turnSpeed);
         else if (a == "steady") pick({"off", "on"}, [&](int i) { c.steady = i == 1; });
         else if (a == "rumble") range(0, 1, &c.rumble);
+        else if (a == "tint") pick({"picture", "grey", "black"}, [&](int i) { c.tint = static_cast<uint8_t>(i); });
+        else if (a == "blinkhold") range(20, 300, &c.blinkHold);
+        else if (a == "blinkdark") range(0.3f, 1, &c.blinkDark);
         else good = false;
         if (!good) r.errors += (r.errors.empty() ? "line " : "; line ") + std::to_string(line) + ": " + a + (b.empty() ? "" : " " + b);
     }
