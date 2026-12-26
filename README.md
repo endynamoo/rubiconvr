@@ -25,7 +25,8 @@ screen. Nobody has tried both at once yet.)
 
 ## ⚔ New in v0.1.2: cut them in half
 
-- **Enemies come apart where you hit them, bosses too.** Swing the sword, and the cut goes through the mech along your own swing: [watch the gunship](https://www.youtube.com/watch?v=8yv4SR4pVdc). Stab it, and it breaks around the hole. Shoot it down, and it bursts into its parts.
+- **Enemies come apart where you hit them, bosses too.** Swing the sword, and the cut goes through the mech along your own swing: [watch the gunship](https://www.youtube.com/watch?v=8yv4SR4pVdc). Stab it, and it breaks around the hole. Shoot it down, and it bursts into its parts. The slicing is experimental:
+  it works, and it will get better with the next updates.
 - **The sword cuts what it touches.** Hold it out and fly through somebody. No cooldown any more: it costs energy while it is out.
 - **Stabs, sparks and much bigger explosions.**
 - **A small sign beside each gun** says when it is empty, and what to do.
@@ -166,7 +167,7 @@ from this page or [CLIPS.md](CLIPS.md) as well. A link back to the repo is appre
 The newest changes in short. ✅ means seen working in the headset. **[Every change, with how it works: CHANGELOG.md](CHANGELOG.md)**
 
 **December 26, 2026: v0.1.2, and a new name**
-- ✅ **Enemies come apart:** cut in two along your swing, broken by a stab, burst by your guns. Mechs, rival ACs and bosses alike.
+- ✅ **Enemies come apart:** burst by your guns, and, still experimental, cut in two along your swing or broken by a stab. Mechs, rival ACs and bosses alike.
 - ✅ **A sword that cuts what it touches,** burns while it stays in, costs energy instead of a cooldown, and stabs too.
 - ✅ **Bigger explosions, and sparks** where your sword meets metal.
 - ✅ **A sign at each gun** that wants a reload.

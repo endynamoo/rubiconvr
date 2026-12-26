@@ -34,6 +34,7 @@ If you feel sick, stop. That is worth a report as well.
 - The game used to go silent when its window was minimized. It should keep its sound now, which nobody has heard in the headset yet. If it does go silent: click its button in the taskbar.
 - Only Quest Touch controllers are tested, over Virtual Desktop, in both play modes. In Hybrid mode nobody has tried an Xbox pad, flight sticks, or keyboard and mouse yet.
   With keyboard and mouse the game's window must be in front.
+- **The slicing is experimental.** The cut follows your swing, but how the pieces look, slide and fall still needs work. Tell us what looks wrong, best with a clip.
 - **Now and then an enemy still blows up in one piece** instead of coming apart, mostly one that dies the moment you first see it. We have not seen how the Wall's own boss comes apart yet. If it happens often: tell us in which mission.
 - The start of a large mission, and its biggest fights, can drop some frames.
 - We have only seen FSR 4 itself. FSR 3.1, which cards without FSR 4 get, is untested: tell us how it looks.
