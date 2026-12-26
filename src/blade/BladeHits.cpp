@@ -50,6 +50,8 @@ struct KilledList {
 };
 stereo::SeqBox<KilledList> g_killed;
 stereo::SeqBox<Touch> g_touch[kArms];
+constexpr uint64_t kBurnsForMs = 100;  // so long after the last look it is over: a blade is looked at once a frame
+std::atomic<uint64_t> g_burns[kArms];  // the last look at which it burnt; 0: never
 
 // Swings that arrived: one writer (Land), one reader (our thread).
 constexpr uint32_t kMostArrivals = 8;
@@ -67,7 +69,7 @@ Seen g_last[kArms];
 
 struct Second {
     int cuts = 0, deeper = 0, burns = 0, kills = 0, refused = 0;
-    long long ap = 0;
+    long long ap = 0, burnt = 0;
     bridge::HurtNo why = bridge::HurtNo::None;
     bool Any() const { return cuts || deeper || burns || refused; }
 };
@@ -150,14 +152,28 @@ void SayEnemies() {
     }
 }
 
+// `rules contact`: the blade is out of an enemy.
+void OnLeft(const HitEvent& e) {
+    const Leaving& g = e.left;
+    if (!g.open && g.seconds < 0.1f) return;  // brushed past
+    if (g.open) Log("blade: %s: OUT of enemy %08X after %.2f s: the burn took %d AP%s", ArmText(e.arm), Name(e.handle), g.seconds, g.burnt, g_cfg.Writes() ? "" : " (it would have)");
+    else if (g.most < 0) Log("blade: %s: it lay on enemy %08X for %.2f s, nothing taken: how fast it went in is NOT KNOWN (the arm was not the pilot's, or it was drawn in there)", ArmText(e.arm),
+                             Name(e.handle), g.seconds);
+    else Log("blade: %s: it lay on enemy %08X for %.2f s, at the most %.0f m/s into it: %.0f are needed, nothing taken", ArmText(e.arm), Name(e.handle),
+                                    g.seconds, g.most, g_cfg.from);
+}
+
 void OnEvent(const HitEvent& e, uint64_t now, const Arrival* came = nullptr) {
+    if (e.left.any) return OnLeft(e);
     Second& s = g_second[e.arm];
+    const bool burnt = g_cfg.contact && e.pay.kind == HitKind::Burn;
     const bool good = e.done.no == bridge::HurtNo::None;
     if (!good) {
         ++s.refused;
         s.why = e.done.no;
     } else {
         s.ap += e.done.before - e.done.after;
+        if (burnt) s.burnt += e.done.before - e.done.after;
         if (e.done.killed) ++s.kills;
     }
     if (e.pay.kind == HitKind::Deeper) ++s.deeper;
@@ -169,6 +185,19 @@ void OnEvent(const HitEvent& e, uint64_t now, const Arrival* came = nullptr) {
         g_hits.fetch_add(1, std::memory_order_relaxed);
         l.share = e.pay.share;
         l.killed = false;
+    }
+    if (burnt && e.done.killed) {  // the blow that ends it is seen, heard and felt like one
+        ++l.count;
+        g_hits.fetch_add(1, std::memory_order_relaxed);
+        l.share = e.pay.share;
+    }
+    if (g_cfg.contact) {
+        l.contact = e.pay.contact || burnt;
+        l.level = e.swing;
+        l.way = e.force.way;
+        l.stab = Pierces(e.force.way, e.along);
+    } else {
+        l.contact = false;
     }
     if (e.pay.kind != HitKind::Burn || e.done.killed) {
         l.tickMs = now;
@@ -183,16 +212,25 @@ void OnEvent(const HitEvent& e, uint64_t now, const Arrival* came = nullptr) {
         static KilledList k;  // this thread's own
         for (int i = kMostKilled - 1; i > 0; --i) k.last[i] = k.last[i - 1];
         k.last[0] = {now, e.handle, e.contact.at, e.swing, e.arm};
+        if (g_cfg.contact) {
+            k.last[0].contact = e.pay.contact || burnt;
+            k.last[0].way = e.force.way;
+            k.last[0].along = e.along;
+        }
         if (k.count < kMostKilled) ++k.count;
         g_killed.Write(k);
         slow::Kill();  // slow motion (KillSlow.h)
     }
-    if (e.pay.kind != HitKind::Cut && !e.done.killed) return;  // in the second's line
+    if (e.pay.kind != HitKind::Cut && !e.done.killed && !(came && g_cfg.contact)) return;  // in the second's line
     const char* what = e.written ? (e.done.killed ? "KILLED" : "HIT") : good ? (e.done.killed ? "would have KILLED" : "would have hit") : "hit NOTHING of";
     char how[80] = "by the sweep";
     if (came) std::snprintf(how, sizeof(how), "ON ARRIVAL, after %.1f m in %.2f s", came->way, came->seconds);
-    Log("blade: %s: swing %u %s: %s enemy %08X (class +0x%X): AP %d -> %d (-%d)%s; %s, %.0f %% of a full hit, swing %.2f, depth %.2f%s%s",
-        ArmText(e.arm), e.number, how, what, Name(e.handle), e.classRva, e.done.before, e.done.after, e.done.before - e.done.after,
+    else if (burnt) std::snprintf(how, sizeof(how), "by the BURN, %.2f s in there, %d AP of it", e.pay.seconds, e.pay.burnt);
+    else if (e.pay.contact) std::snprintf(how, sizeof(how), "by CONTACT, %.0f m/s into it%s", e.force.into, Pierces(e.force.way, e.along) ? ", the point first" : "");
+    char swing[24] = "";  // whose blow it is, unless no swing made it
+    if (!burnt && !e.pay.contact) std::snprintf(swing, sizeof(swing), "swing %u ", e.number);
+    Log("blade: %s: %s%s: %s enemy %08X (class +0x%X): AP %d -> %d (-%d)%s; %s, %.0f %% of a full hit, swing %.2f, depth %.2f%s%s",
+        ArmText(e.arm), swing, how, what, Name(e.handle), e.classRva, e.done.before, e.done.after, e.done.before - e.done.after,
         e.done.held ? ", left at 1" : "", KindText(e.pay.kind), e.pay.share * 100, e.swing, e.contact.depth, good ? "" : ": ",
         good ? "" : bridge::HurtNoText(e.done.no));
 }
@@ -220,8 +258,8 @@ void SaySecond() {
     for (int a = 0; a < kArms; ++a) {
         Second& s = g_second[a];
         if (s.Any())
-            Log("blade: %s: this second: %d cuts, %d deeper, %d burns, %lld AP %s, %d killed, %d refused%s%s", ArmText(a), s.cuts, s.deeper, s.burns,
-                s.ap, g_cfg.Writes() ? "taken" : "it would have taken", s.kills, s.refused, s.refused ? ", the last: " : "",
+            Log("blade: %s: this second: %d cuts, %d deeper, %d burns%s, %lld AP %s, %d killed, %d refused%s%s", ArmText(a), s.cuts, s.deeper, s.burns,
+                g_cfg.contact && s.burnt ? (" (" + std::to_string(s.burnt) + " AP)").c_str() : "", s.ap, g_cfg.Writes() ? "taken" : "it would have taken", s.kills, s.refused, s.refused ? ", the last: " : "",
                 s.refused ? bridge::HurtNoText(s.why) : "");
         s = Second{};
     }
@@ -269,8 +307,9 @@ DWORD WINAPI Thread(void*) {
                 SayCensus();
                 if (g_cfg.enemies) WatchAp();
             }
-            const int n = g_engine.Step(m, t, g_cfg, a, b, now, events, kMostEvents);
+            const int n = g_engine.Step(m, t, g_cfg, a, b, now, events, kMostEvents, slow::WorldSpeed());
             for (int i = 0; i < n; ++i) OnEvent(events[i], now);
+            if (g_engine.Burns(a)) g_burns[a].store(now, std::memory_order_release);
             if (const Contact& c = g_engine.TouchOf(a); c.hit) g_touch[a].Write({now, c.at, c.in, c.depth});
         }
         Arrivals(open, now);
@@ -332,6 +371,11 @@ int LastKilled(Killed out[kMostKilled]) {
     return k.count;
 }
 
+bool Burning(int arm) {
+    if (arm < 0 || arm >= kArms) return false;
+    const uint64_t at = g_burns[arm].load(std::memory_order_acquire), now = GetTickCount64();
+    return at && (now <= at || now - at <= kBurnsForMs);
+}
 bool Touching(int arm, Touch* out) { return arm >= 0 && arm < kArms && out && g_touch[arm].Read(out); }
 bool Latest(int arm, Seen* out) { return arm >= 0 && arm < kArms && out && g_seen[arm].Read(out); }
 

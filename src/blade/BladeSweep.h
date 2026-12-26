@@ -9,6 +9,10 @@
 // (never the straight line between two tips, which would cut the corner of a fast swing). The first touch is found by
 // stepping ahead by what is surely free: no point of the beam moves further than Reach() in the whole sweep, so a gap of
 // g metres cannot close in less than g / Reach() of it. Nothing is stepped over, whatever the speed.
+//
+// Two rules (docs/GAME-SWORD.md). `rules swing`: a counted swing cuts, a blade held still at the most smoulders (HitBook::Step).
+// `rules contact`: what cuts is how fast the blade meets the body, whoever makes the movement (Force, HitBook::Touch); once it has gone
+// in with force it burns there until it comes out.
 
 #include <algorithm>
 #include <cmath>
@@ -47,6 +51,9 @@ struct Contact {
     float depth = 0;   // 0 grazed .. 1 through the middle
     P3 at;             // on the beam, in the world, at the deepest
     P3 in;             // ... and where the beam goes into the body, toward its root: the wound the pilot sees (sparks/)
+    float along = 0;   // metres from the root: the beam's place that met the body first
+    P3 inward;         // unit, from there to the body's middle line; nothing: it is on it
+    float within = 0;  // ... and how deep it was there already: 0 on the hull .. 1 on the middle line
 };
 
 inline constexpr float kTouch = 0.02f;       // metres: nearer than this is a touch
@@ -155,6 +162,15 @@ inline Contact Cut(const Stroke& k, const Body& b) {
     if (!touched) return c;
     c.hit = true;
     c.when = t;
+    {
+        P3 root, tip;
+        path.At(t, &root, &tip);
+        float s = 0, q = 0;
+        const float g = SegmentGap(root, tip, q0, q1, &s, &q);
+        c.along = Len(tip - root) * s;
+        if (g > 1e-3f) c.inward = ((q0 + (q1 - q0) * q) - (root + (tip - root) * s)) * (1 / g);
+        c.within = std::clamp(1 - g / touch, 0.0f, 1.0f);
+    }
     // How deep it went from there on: looks a quarter of the body apart.
     const int looks = std::clamp(static_cast<int>(std::ceil(reach * (1 - t) / (0.25f * r))), 1, 64);
     float least = 1e9f, at = t;
@@ -230,6 +246,75 @@ private:
     uint64_t tick_ = 0;
 };
 
+// ---- The force of a touch ----------------------------------------------------------------------------------------------
+
+// Where the blade and one body were at the looks of the last moments: how fast a place of the blade goes into that body.
+//
+// Not from one frame to the next. The game moves the AC by its own steps and the picture has its own beat: of 5088 frames of plain walking (15 to
+// 36 m/s, the owner's flights) single ones measured up to 90 m/s, and over 60 ms none more than 48. A boost loses nothing by it: it has the whole
+// way to the body behind it.
+inline constexpr float kForceTime = 0.060f;   // s: the way of at least so long
+inline constexpr float kForceLeast = 0.025f;  // s: so much must be known, right after the sword is out
+inline constexpr float kForceMost = 0.25f;    // s: an older look says nothing
+
+struct BeamAt {
+    double at = -1;  // s, Blade::at
+    P3 root, dir;    // `dir` unit
+};
+template <class T, int N>
+struct Past {
+    T last[N];
+    uint32_t put = 0;
+    void Add(const T& v) { last[put++ % N] = v; }
+    void Clear() { put = 0; }
+    int Count() const { return static_cast<int>(std::min<uint32_t>(put, N)); }
+    const T& Back(int i) const { return last[(put - 1 - static_cast<uint32_t>(i)) % N]; }  // 0: the newest
+};
+inline constexpr int kPast = 24;  // looks: 0.2 s at 120 a second
+struct BodyAt {
+    double at = -1;
+    P3 place;
+};
+using BeamPast = Past<BeamAt, kPast>;
+using BodyPast = Past<BodyAt, kPast>;
+
+struct Force {
+    bool known = false;
+    float into = 0;  // m/s of the way in: straight at the body's middle on its hull, and the deeper the blade is, the more every way counts
+                     // that leads through the body, across the blade or ahead along it. Drawn straight back it cuts nothing
+    P3 way;          // m/s, the blade through the body, as the world sees it when it runs at its own speed
+};
+// `world`: how fast the world runs. In slow motion its places move slower than they would, and the arm is as much faster against them.
+inline Force ForceOf(const BeamPast& beam, const BodyPast& body, const Contact& c, float world) {
+    Force f;
+    if (!beam.Count() || !body.Count() || beam.Back(0).at != body.Back(0).at) return f;
+    const BeamAt& now = beam.Back(0);
+    // The youngest look both were in that is old enough; else the oldest there is.
+    int a = -1, b = -1;
+    for (int i = 1, j = 1; i < beam.Count(); ++i) {
+        const double age = now.at - beam.Back(i).at;
+        if (!(age > 0) || age > kForceMost) break;
+        while (j < body.Count() && body.Back(j).at > beam.Back(i).at) ++j;
+        if (j >= body.Count()) break;
+        if (body.Back(j).at != beam.Back(i).at) continue;
+        a = i;
+        b = j;
+        if (age >= kForceTime) break;
+    }
+    if (a < 0) return f;
+    const float dt = static_cast<float>(now.at - beam.Back(a).at);
+    if (dt < kForceLeast) return f;
+    auto place = [&](const BeamAt& k, P3 where) { return k.root + k.dir * c.along - where; };
+    const P3 v = (place(now, body.Back(0).place) - place(beam.Back(a), body.Back(b).place)) * (1 / dt);
+    if (!Finite(v) || Len(v) > kMostSpeed) return f;  // one of the two was put elsewhere
+    f.known = true;
+    f.way = v * (1 / std::clamp(world, 0.1f, 1.0f));
+    const float ahead = Dot(f.way, now.dir), on = std::max(ahead, 0.0f);
+    const P3 across = f.way - now.dir * ahead;
+    f.into = std::max(Dot(f.way, c.inward), c.within * std::sqrt(Dot(across, across) + on * on));
+    return f;
+}
+
 // ---- Who was hit, and for how much -------------------------------------------------------------------------------------
 
 struct HitRules {
@@ -238,6 +323,10 @@ struct HitRules {
     float swingFrom = 0.02f;  // Blade::swing over this is a swing; under it the blade is held still
     uint32_t againMs = 300;   // a new swing hits the same body again after this
     float burn = 0.05f;       // of the full hit, a second: a still blade that touches
+    // `rules contact` alone:
+    float contact = 0.65f;    // of a full swing's: the hardest contact through the middle
+    float from = 50, hard = 120;  // m/s into the body: the least that cuts, and what counts as a full swing
+    uint32_t restMs = 500;    // out of a body for so long, and a contact cuts it anew
 };
 
 // A cut's share of the full hit: harder with the swing, and with how deep it goes.
@@ -245,6 +334,9 @@ inline float CutShare(const HitRules& r, float swing, float depth) {
     const float s = std::clamp(swing, 0.0f, 1.0f), d = std::clamp(depth, 0.0f, 1.0f);
     return r.least + (1 - r.least) * s * (0.5f + 0.5f * d);
 }
+
+// `rules contact`: of the burn's whole. Even a tip burns, but the middle more than twice as fast.
+inline float BurnShare(float depth) { return 0.4f + 0.6f * std::clamp(depth, 0.0f, 1.0f); }
 
 enum class HitKind : uint8_t { None, Cut, Deeper, Burn };
 inline const char* KindText(HitKind k) {
@@ -260,6 +352,18 @@ struct HitPay {
     HitKind kind = HitKind::None;
     float share = 0;  // of the full hit, the swing's so far
     int ap = 0;       // to take now
+    bool contact = false;  // `rules contact`: this blow is the contact's, not a swing's
+    float level = 0;       // ... 0..1 how hard it is, as Blade::swing
+    float seconds = 0;     // ... Burn: in there for so long
+    int burnt = 0;         // ... and AP so far, with this
+};
+// `rules contact`: the blade has left a body. For the log.
+struct Leaving {
+    bool any = false;
+    bool open = false;     // it was in with force, and burnt; else it only lay on it
+    float seconds = 0;     // since it went in, or since it touched
+    float most = -1;       // m/s: the fastest it went in meanwhile; under 0: that was never known
+    int burnt = 0;         // AP
 };
 
 // One blade's book. A swing hits a body once; while the cut goes on and gets deeper or faster, the rest up to the better
@@ -325,12 +429,15 @@ public:
             return true;
         }
         const bool more = l.cut && l.swing == swing;
-        if (more && !l.landed) return false;
+        if (more && !l.landed && !(l.contact && l.before != swing)) return false;  // (`rules contact`: on the way there it only touched)
         if (!more) {
             const uint32_t was = l.cut ? l.swing : 0;
-            l = Line{id, nowMs, nowMs, swing, true, 0, 0, 0};
+            const Wound w = l.w;  // the blade is where it was
+            const float burnt = w.open ? l.burnt : 0.0f;
+            l = Line{id, nowMs, nowMs, swing, true, 0, 0, burnt};
             l.before = was;
             l.landed = true;
+            l.w = w;
         }
         p->share = l.paid = std::max(share, l.paid);
         const int whole = static_cast<int>(std::lround(p->share * full));
@@ -339,11 +446,132 @@ public:
         p->kind = !p->ap ? HitKind::None : more ? HitKind::Deeper : HitKind::Cut;
         return true;
     }
+    // `rules contact`. One body the blade touches, each look. `force`: how it goes in now. `dt`: seconds the world has gone on since the last look.
+    //
+    // A blow is a counted swing's cut, or a contact over `from`: once for each time the blade goes in, the better share of what it gets to
+    // while it is in there. A swing always cuts anew (after `again`). A contact only when the blade was out of the body for `restMs`: a hand
+    // that shakes in and out saws nothing. A contact and a swing within kOneBlowMs are one blow, the greater of the two: a boost with a cut in
+    // it, or a lunge that is there before the swing lands (Land).
+    //
+    // Under `from` nothing is taken, however deep a slow push gets; the moment it is fast enough it goes in, from wherever it is by then.
+    // Once in, it burns, whatever it does, until it is out (Leave): by the depth, in steps of a tenth of a second. A pause between two looks
+    // is none of its business: the game stood still, and the blade is where it was.
+    static constexpr uint32_t kOneBlowMs = 400;
+    static constexpr uint32_t kBurnMs = 100;
+    HitPay Touch(const HitRules& r, const Blade& b, uint64_t id, const Contact& c, const Force& force, float dt, uint64_t nowMs) {
+        HitPay p;
+        if (!c.hit) return p;
+        Line& l = Of(id, nowMs);
+        l.seen = nowMs;
+        if (!l.w.touches) {
+            l.w.touches = true;
+            l.w.touchedAt = nowMs;
+            l.w.most = -1;
+        }
+        if (force.known) l.w.most = std::max({l.w.most, 0.0f, force.into});
+        const bool swings = b.swing > r.swingFrom, forced = force.known && force.into >= r.from;
+        const float level = forced ? std::clamp((force.into - r.from) / std::max(r.hard - r.from, 1.0f), 0.0f, 1.0f) : 0.0f;
+        const float bySwing = swings ? CutShare(r, b.swing, c.depth) : 0.0f, byForce = forced ? r.contact * CutShare(r, level, c.depth) : 0.0f;
+        const uint64_t since = l.cut ? nowMs - l.at : ~0ull;
+        bool blow = false, more = false;
+        if (swings) {
+            if (l.cut && l.swing == b.swings) {
+                more = true;
+            } else if (l.cut && l.contact && l.w.open && since < kOneBlowMs) {  // the contact was this swing's beginning
+                more = true;
+                l.before = l.swing;
+                l.swing = b.swings;
+                l.contact = false;
+            } else {
+                blow = since >= r.againMs;
+            }
+        }
+        if (forced && !blow && !more) {
+            more = l.w.open && l.contact;
+            blow = !l.w.open && since >= r.restMs && (!l.w.shutAt || nowMs - l.w.shutAt >= r.restMs);
+        }
+        if ((swings || forced) && !l.w.open) {
+            l.w.open = true;
+            l.w.openedAt = l.w.burnAt = nowMs;
+            l.burnt = 0;
+            l.w.burntAp = 0;
+            l.w.way = force.way;
+        } else if (l.w.open) {
+            l.burnt += std::max(r.full, 0.0f) * std::max(r.burn, 0.0f) * BurnShare(c.depth) * std::clamp(dt, 0.0f, 0.1f);
+        }
+        if (blow) {
+            const uint32_t was = l.cut ? l.swing : 0;
+            l.at = nowMs;
+            l.swing = b.swings;
+            l.cut = true;
+            l.contact = !swings;
+            l.landed = false;
+            l.before = was;
+            l.paid = 0;
+            l.took = 0;
+        }
+        p.contact = l.contact;
+        if (blow || more) {
+            p.share = l.paid = std::max({bySwing, byForce, l.paid});
+            p.level = std::max(swings ? std::clamp(b.swing, 0.0f, 1.0f) : 0.0f, level);
+            const int whole = static_cast<int>(std::lround(p.share * std::max(r.full, 0.0f)));
+            p.ap = std::max(whole - l.took, 0);
+            l.took = std::max(whole, l.took);
+            if (p.ap) {
+                p.kind = blow ? HitKind::Cut : HitKind::Deeper;
+                return p;
+            }
+        }
+        if (l.w.open && nowMs - l.w.burnAt >= kBurnMs && l.burnt >= 1) {
+            p.kind = HitKind::Burn;
+            p.share = BurnShare(c.depth);
+            p.level = 0.5f;
+            p.ap = static_cast<int>(l.burnt);
+            l.burnt -= static_cast<float>(p.ap);
+            l.w.burntAp += p.ap;
+            l.w.burnAt = nowMs;
+            p.seconds = static_cast<float>(nowMs - l.w.openedAt) / 1000;
+            p.burnt = l.w.burntAp;
+        }
+        return p;
+    }
+    // It does not touch that body now: whatever was open is shut, and the burn over at once.
+    Leaving Leave(uint64_t id, uint64_t nowMs) {
+        Leaving g;
+        for (Line& l : lines_) {
+            if (l.id != id || !l.w.touches) continue;
+            g.any = true;
+            g.open = l.w.open;
+            g.seconds = static_cast<float>(nowMs - (l.w.open ? l.w.openedAt : l.w.touchedAt)) / 1000;
+            g.most = l.w.most;
+            g.burnt = l.w.open ? l.w.burntAp : 0;
+            Out(&l, nowMs);
+        }
+        return g;
+    }
+    // Whether it burns in that body, and the way it went in, m/s.
+    bool Open(uint64_t id, P3* way = nullptr) const {
+        for (const Line& l : lines_) {
+            if (l.id != id || !l.w.open) continue;
+            if (way) *way = l.w.way;
+            return true;
+        }
+        return false;
+    }
     void Reset() {
         for (Line& l : lines_) l = Line{};
     }
 
 private:
+    // `rules contact`: the blade in one body.
+    struct Wound {
+        bool touches = false;  // it is on it or in it
+        bool open = false;     // ... and went in with force: it burns
+        uint64_t touchedAt = 0, openedAt = 0, burnAt = 0, shutAt = 0;  // ms
+        float most = -1;       // m/s: the fastest it went in, this time; under 0: not known
+        int burntAp = 0;       // this time
+        P3 way;                // m/s, as it went in
+    };
     struct Line {
         uint64_t id = 0, seen = 0, at = 0;
         uint32_t swing = 0;
@@ -353,7 +581,14 @@ private:
         float burnt = 0;
         uint32_t before = 0;   // the swing that cut it before this one
         bool landed = false;   // this one's cut was Land's
+        bool contact = false;  // `rules contact`: the last blow was a contact's
+        Wound w;
     };
+    static void Out(Line* l, uint64_t ms) {
+        if (l->w.open) l->w.shutAt = ms;
+        l->w.touches = l->w.open = false;
+        l->burnt = 0;
+    }
     // The body's line, or the one longest unused.
     Line& Of(uint64_t id, uint64_t nowMs) {
         Line* old = &lines_[0];

@@ -21,7 +21,9 @@
 #include "blade/BladeFlow.h"
 #include "blade/BladeInput.h"
 #include "blade/BladeWeapon.h"
+#include "blade/KillSlowLive.h"
 #include "blade/Sword.h"
+#include "blade/Upkeep.h"
 #include "body/VrikFrame.h"
 #include "bridge/Bridge.h"
 #include "common/Exiting.h"
@@ -60,6 +62,7 @@ std::atomic<decltype(Parts::draw)> g_draw{nullptr};
 std::atomic<decltype(Parts::event)> g_event{nullptr};
 std::atomic<decltype(Parts::inHand)> g_inHand{nullptr};
 std::atomic<decltype(Parts::charge)> g_charge{nullptr};
+std::atomic<decltype(Parts::burning)> g_burning{nullptr};
 
 // The settings, and what the line a second says: held for a copy only.
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -98,6 +101,7 @@ double g_hotAt = 0, g_askedAt = -1;
 double g_swordAt = 0;                   // the last step in play
 bool g_swordInPlay = false;
 char g_noLight[96] = "";                // why a pull did not bring it out
+uint32_t g_swungSaid = 0;               // `rules contact`: the last swing in the log
 
 // A weapon that changed, once.
 void TellWeapon(int arm, const ArmWeapon& w, const Config& c) {
@@ -127,7 +131,11 @@ void Tell(Event e, const Blade& b, double now, const Config& c) {
     switch (e) {
         case Event::Lit:
             g_litAt = now;
-            if (c.sword.on) Log("blade: the sword is OUT along the %s %s: nothing is paid before the first %s", Side(b.arm), c.sword.forearm ? "forearm" : "barrel",
+            if (c.sword.on && c.sword.contact)
+                Log("blade: the sword is OUT along the %s %s, %.0f %% of the energy left: it costs %.0f %% a second, %.0f while it burns in an enemy", Side(b.arm),
+                    c.sword.forearm ? "forearm" : "barrel", b.energyShare < 0 ? -1.0f : b.energyShare * 100, c.tuning.drainShare * 100,
+                    (c.tuning.drainShare + c.tuning.burnDrain) * 100);
+            else if (c.sword.on) Log("blade: the sword is OUT along the %s %s: nothing is paid before the first %s", Side(b.arm), c.sword.forearm ? "forearm" : "barrel",
                                 c.sword.payAtHit ? "hit" : "swing");
             else if (b.energyShare < 0) Log("blade: LIT in the %s hand (energy not read%s)", Side(b.arm), c.sim ? ", sim" : "");
             else Log("blade: LIT in the %s hand, %.0f %% of the energy left", Side(b.arm), b.energyShare * 100);
@@ -147,6 +155,8 @@ void Hand(const Output& out, double now, const Config& c) {
     Blade b = out.blade;
     b.tickMs = GetTickCount64();
     b.hits = g_hitsAll;
+    const auto burning = g_burning.load(std::memory_order_acquire);
+    b.burns = b.on && burning && burning(b.arm);
     bool hit = false;
     const auto hits = g_hits.load(std::memory_order_acquire);
     if (hits && !c.sim) {
@@ -179,7 +189,31 @@ bool Energy(float dt, bool on, float* share, const Config& c) {
     return true;
 }
 
-// The sword's: being out costs nothing, so energy is only asked for when it is to come out.
+// The sword's by `rules contact`: being out costs energy (Upkeep.h).
+bool ContactEnergy(float dt, bool on, float* share, const Config& c) {
+    const auto part = g_energy.load(std::memory_order_acquire);
+    const auto burning = g_burning.load(std::memory_order_acquire);
+    *share = -1;
+    if (!part) return true;
+    if (c.sim || c.always) {
+        part(dt, false, share);  // only what is left
+        return true;
+    }
+    sword::UpkeepIn in;
+    in.dt = dt;
+    in.world = slow::WorldSpeed();
+    in.on = on;
+    in.out = g_swordOut;
+    in.burns = burning && burning(g_arm);
+    return sword::Upkeep(
+        in, c.tuning, c.enough, part,
+        [](float drain, float once) {
+            if (const auto cost = g_cost.load(std::memory_order_acquire)) cost(drain, once);
+        },
+        share, g_noLight, sizeof(g_noLight));
+}
+
+// The sword's by `rules swing`: being out costs nothing, so energy is only asked for when it is to come out.
 bool SwordEnergy(float dt, bool on, float* share, const Config& c) {
     const auto part = g_energy.load(std::memory_order_acquire);
     *share = -1;
@@ -208,6 +242,15 @@ void SwordRule(const Input& in, const Output& out, const ArmsNow& a, const Confi
         g_sword.Forget();
         g_swordEnd = false;
         g_cool.Drop();
+        return;
+    }
+    if (c.sword.contact) {  // nothing is counted, paid at a swing or heated
+        g_sword.Forget();
+        g_swordEnd = false;
+        g_cool.Drop();
+        if (out.blade.on && out.blade.swings != g_swungSaid)
+            Log("blade: the sword: %s %u at %.0f m/s", out.blade.stab ? "STAB" : "swing", out.blade.swings, out.blade.tipSpeed);
+        g_swungSaid = out.blade.swings;
         return;
     }
     sword::RuleIn r;
@@ -385,9 +428,10 @@ void Step(const ArmsNow& a) {
     }
 
     in.end = g_swordEnd && c.sword.on;
-    in.last = c.sword.on && g_sword.Used() >= c.sword.swings;
-    const Output out = g_flow.Step(
-        in, c, [&](float dt, bool on, float* share) { return c.sword.on ? SwordEnergy(dt, on, share, c) : Energy(dt, on, share, c); });
+    in.last = c.sword.on && !c.sword.contact && g_sword.Used() >= c.sword.swings;
+    const Output out = g_flow.Step(in, c, [&](float dt, bool on, float* share) {
+        return !c.sword.on ? Energy(dt, on, share, c) : c.sword.contact ? ContactEnergy(dt, on, share, c) : SwordEnergy(dt, on, share, c);
+    });
     // With a sword in each hand the other one's pull is a switch too, not the game's attack.
     for (int arm = 0; arm < kArms; ++arm)
         input::Publish(arm, out.withhold && (arm == g_arm || (held[arm] && IsBlade(g_weapon[arm], arm, c))), tick);
@@ -472,6 +516,7 @@ void PollFile() {
     missing(g_energy.load(std::memory_order_acquire), "energy (it costs nothing)");
     missing(g_hits.load(std::memory_order_acquire), "hits (it cuts nothing)");
     missing(g_inHand.load(std::memory_order_acquire), "holsters (its weapon counts as in the hand)");
+    if (p.config.sword.on && p.config.sword.contact) missing(g_burning.load(std::memory_order_acquire), "word whether it burns (that costs nothing more)");
     if (p.config.sword.on) missing(g_charge.load(std::memory_order_acquire), "payment for the sword (its attack costs nothing)");
     if (!none.empty()) Log("blade: this build has no %s", none.c_str());
 }
@@ -537,6 +582,7 @@ void Use(const Parts& parts) {
     g_event.store(parts.event, std::memory_order_release);
     g_inHand.store(parts.inHand, std::memory_order_release);
     g_charge.store(parts.charge, std::memory_order_release);
+    g_burning.store(parts.burning, std::memory_order_release);
 }
 
 bool Latest(Blade* out) {

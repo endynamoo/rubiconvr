@@ -39,6 +39,9 @@ struct FrameIn {
     bool hit = false, killed = false;
     float share = 0;       // 0..1 of a full hit
     V3 hitAt, hitIn;       // the deepest place on the beam; where the beam goes into the enemy
+    bool contact = false;  // no swing made this hit (blade/BladeHits.h Seen::contact): the next two are its
+    bool pierced = false;  // the blade went in along itself
+    V3 hitWay;             // m/s: how the blade went through the enemy
     bool touching = false; // the beam is in an enemy's capsule now
     V3 touchIn;            // where it goes in
     int owns = 0;
@@ -329,9 +332,9 @@ private:
         Burst b;
         const V3 u = UnitOr(k.tip - k.root, in.seat.Ahead());
         const bool fresh = in.at - fast_.at < 0.5 && fast_.speed > 1.0f;
-        const V3 way = fresh ? in.seat.DirOut(fast_.way) : in.seat.Right();
+        const V3 way = in.contact ? in.hitWay : fresh ? in.seat.DirOut(fast_.way) : in.seat.Right();
         const V3 line = UnitOr(way, in.seat.Right());
-        b.stab = in.b.stab;  // the hand's part knows (blade/BladeFlow.h "THE STAB")
+        b.stab = in.contact ? in.pierced : in.b.stab;  // the hand's part knows (blade/BladeFlow.h "THE STAB")
         b.killed = in.killed;
         b.power = std::clamp(in.share, 0.15f, 1.0f);
         // Where the blade goes in, a little deeper: the enemy's shape is thinner than what it is hit by.
@@ -340,7 +343,7 @@ private:
         b.line = b.stab ? u : line;
         b.seed = ++bursts_ * 0x9E3779B9u;
         Go(b, in.at, c, told);
-        told->speed = fast_.speed;
+        told->speed = in.contact ? Len(in.hitWay) : fast_.speed;
     }
     void Go(const Burst& b, double now, const Config& c, Told* told) {
         if (!Finite(b.at)) return;

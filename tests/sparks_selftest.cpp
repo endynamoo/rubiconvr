@@ -503,6 +503,29 @@ void Happens() {
         Check(longest > 72 && longest < 72 * 5 && s->story.Alive() == 0, "all of it ends by itself");
     }
     {
+        // `rules contact`: the arm is still, and the AC's own way takes the blade through an enemy, from the right to the left.
+        for (const bool pierced : {false, true}) {
+            auto s = std::make_unique<Sim>();
+            s->in.b.stab = !pierced;  // the last swing's, long ago
+            for (int i = 0; i < 40; ++i) s->Step();
+            const V3 way = pierced ? s->in.seat.Ahead() * 90 : s->in.seat.Right() * -90;
+            s->in.contact = true;
+            s->in.pierced = pierced;
+            s->in.hitWay = way;
+            s->Struck({1, 8, 9});
+            const Told t = s->Step();
+            for (int i = 0; i < 5; ++i) s->Step();
+            s->Now();
+            V3 mean;
+            for (int i = 0; i < s->shown.count; ++i)
+                if (s->shown.spark[i].kind != 3) mean = mean + UnitOr(Of(s->shown.spark[i].way), {});
+            const V3 seen = s->in.seat.DirIn(mean);
+            std::printf("      a contact%s: they go %.2f right, %.2f up, %.2f ahead\n", pierced ? " with the point" : "", seen.x, seen.y, seen.z);
+            Check(t.burst && t.stab == pierced && t.speed > 85 && t.speed < 95 && (pierced ? seen.z < 0 && std::fabs(seen.x) < -seen.z : seen.x < 0 && -seen.x > std::fabs(seen.z)),
+                  pierced ? "a contact with the point first: out along the blade" : "a contact with a still arm: along the way through the enemy");
+        }
+    }
+    {
         // Boosting past at 200 m/s, with a frame missed.
         auto s = std::make_unique<Sim>();
         s->travel = {120, 0, 160};

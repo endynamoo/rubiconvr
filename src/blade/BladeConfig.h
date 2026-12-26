@@ -51,6 +51,7 @@ struct Config {
     float stabReach = 1.5f;               // metres the hand goes that way before it counts, 18 cm of the player's
     float stabStray = 0.6f;               // of its way ahead: so much may go aside (31 degrees)
     float handMost = 15;                  // the PLAYER's hand, m/s: faster is the tracking, not an arm
+    float enough = 0;                     // of the whole energy: with less than this the sword does not come out (`rules contact`)
     bool log = true;                      // the line a second
     sword::Config sword;                  // the game's sword: its own rules over all this (blade/Sword.h)
 };
@@ -112,6 +113,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         {"stab_full", &c.stabFull, 2, 400},         {"stab_reach", &c.stabReach, 0, 20},
         {"stab_stray", &c.stabStray, 0.05f, 3},
         {"hand_most", &c.handMost, 1, 100},
+        {"drain_burn", &c.tuning.burnDrain, 0, 1},  {"enough", &c.enough, 0, 0.9f},
+        {"lunge", &c.tuning.lunge, 0, 3000},
     };
     struct Switch {
         const char* word;
@@ -191,11 +194,15 @@ inline ConfigParse ParseConfig(std::string_view text) {
     if (c.swingFull < c.swingFrom + 1) c.swingFull = c.swingFrom + 1;
     if (c.stabEnd > c.stabFrom) c.stabEnd = c.stabFrom;
     if (c.stabFull < c.stabFrom + 1) c.stabFull = c.stabFrom + 1;
+    c.tuning.contact = c.sword.on && c.sword.contact;
     if (!c.on) {
         r.notes = "off";
         return r;
     }
-    char s[1300], hold[64], type[48] = "", stab[160] = "no stabs";
+    char s[1300], hold[64], type[48] = "", stab[160] = "no stabs", more[160] = "";
+    if (c.sword.on && c.sword.contact)
+        std::snprintf(more, sizeof(more), ", %g %% more while it burns in an enemy, %g units for a lunge; it comes out from %g %% on", c.tuning.burnDrain * 100, c.tuning.lunge,
+                      c.enough * 100);
     if (c.stab)
         std::snprintf(stab, sizeof(stab), "a stab from %g m/s of the hand along the blade, over under %g, full at %g, counted after %g m", c.stabFrom,
                       c.stabEnd, c.stabFull, c.stabReach);
@@ -206,11 +213,11 @@ inline ConfigParse ParseConfig(std::string_view text) {
     std::snprintf(s, sizeof(s),
                   "on; %s %s%s; a pull (past %.2f, back under %.2f) switches it, %s; %g m long, %g wide, out along (%.2f ahead, %.2f up, "
                   "%.2f right) from (%.2f, %.2f, %.2f) of the weapon bone, out in %g s, in in %g s; costs %g %% of the energy a second and "
-                  "%g %% to light; damage x%g; a swing from %g m/s, over under %g, full at %g, counted after %g m, the next one %g s after its end; %s; a hand over %g m/s is the "
+                  "%g %% to light%s; damage x%g; a swing from %g m/s, over under %g, full at %g, counted after %g m, the next one %g s after its end; %s; a hand over %g m/s is the "
                   "tracking; a controller gone %g s puts it out%s%s",
                   which, c.any ? "weapon, ANY weapon" : "melee weapon", type, c.press, c.release, hold, c.tuning.length, c.tuning.width,
                   c.axis[0], c.axis[1], c.axis[2], c.root[0], c.root[1], c.root[2], c.outTime, c.inTime, c.tuning.drainShare * 100,
-                  c.tuning.igniteShare * 100, c.tuning.damage, c.swingFrom, c.swingEnd, c.swingFull, c.swingSweep, c.swingRest, stab, c.handMost, c.lost,
+                  c.tuning.igniteShare * 100, more, c.tuning.damage, c.swingFrom, c.swingEnd, c.swingFull, c.swingSweep, c.swingRest, stab, c.handMost, c.lost,
                   c.sim ? "; SIM: no energy taken, nothing hit" : "", c.always ? "; ALWAYS lit" : "");
     r.notes = c.sword.on ? "the GAME'S SWORD: " + sword::Notes(c.sword) + "; " + s : s;
     return r;

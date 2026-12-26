@@ -5,10 +5,15 @@
 //   rubiconvr_sword.txt   next to the game's exe, read again every 250 ms. While it is there and does not say `off`, all
 //                         parts of the blade read it instead of rubiconvr_blade.txt, on top of kPreset below.
 //
-// THE RULE (the owner, 2026-12-22): the pull only brings the sword out, and costs nothing; another puts it away, and
-// still nothing. The first real swing pays for the attack, once. After the last swing, or when none follows for `wait`
+// `rules contact` (the owner, 2026-12-26: "contact should make damage but it should take a threshold of force. Perhaps this calls
+// for a DOT effect and `up time` drain. Currently, it has a timer cool down, but these change will fix that and remove it"):
+// being out costs energy, a share each second, and more while the blade burns in an enemy (Upkeep.h). Swing as often as you
+// like; nothing heats, nothing is owed when it goes in. What cuts is how fast the blade meets the enemy (BladeSweep.h Touch).
+//
+// `rules swing` (the owner, 2026-12-22; the rule until then): the pull only brings the sword out, and costs nothing; another puts
+// it away, and still nothing. The first real swing pays for the attack, once. After the last swing, or when none follows for `wait`
 // seconds, or when it is put away after a swing, it is used up: it goes, and the weapon is overheated as the game's own
-// attack leaves it. The game then cools it by itself.
+// attack leaves it. The game then cools it by itself. All of class Rule and class Cooler below is that rule's.
 //
 // Pure (no Windows or game code): game_sword_selftest.
 
@@ -24,8 +29,37 @@ namespace rv::blade::sword {
 inline constexpr const wchar_t* kFile = L"rubiconvr_sword.txt";
 
 // What the sword is without a word in its file, in the blade's own words and ours. Every line ends in a line break: the
-// parsers count these lines away (kPresetLines), so an error names the line of the file.
+// parsers count these lines away (LinesBefore), so an error names the line of the file. The numbers of the first one and why:
+// docs/GAME-SWORD.md "The numbers".
 inline constexpr char kPreset[] =
+    "sword\n"
+    "rules contact\n"
+    "colour 3CDCA0\n"    // its looks: as below
+    "shape flame\n"
+    "length 8\n"
+    "width 1.1\n"
+    "root 1.2 0.5 -0.6\n"
+    "slash_hold off\n"
+    "drain 0.08\n"       // of the whole energy a second: 12.5 s from full
+    "drain_burn 0.08\n"  // ... and as much again while it burns in an enemy
+    "ignite 0\n"
+    "enough 0.2\n"       // so much must be there to draw it: after running dry it has that 0.1 s after the game gives any back
+    "lunge 150\n"        // energy units for each lunge of a swing or a stab
+    "swing_from 55\n"
+    "swing_sweep 6\n"
+    "swing_rest 0.25\n"
+    "stab on\n"
+    "hits kill\n"
+    "slowmo on\n"
+    "damage 5\n"
+    "contact 0.65\n"     // of a full swing: the hardest contact through the middle
+    "contact_from 50\n"  // m/s into the enemy: walking reaches 36, a boost 80 to 100
+    "contact_full 120\n"
+    "contact_rest 0.5\n" // s out of a body before a contact cuts it anew
+    "burn 0.5\n"         // of a full swing a second, held through the middle
+    "again 0.2\n";
+// `rules swing`: what it was until 2026-12-26, to the letter.
+inline constexpr char kPresetSwing[] =
     "sword\n"
     "colour 3CDCA0\n"    // the game's green, from the run65 recording
     "shape flame\n"
@@ -50,7 +84,7 @@ inline constexpr int CountLines(const char* s) {
     for (; *s; ++s) n += *s == '\n' ? 1 : 0;
     return n;
 }
-inline constexpr int kPresetLines = CountLines(kPreset);
+inline constexpr int kPresetLines = CountLines(kPreset), kPresetSwingLines = CountLines(kPresetSwing);
 
 // How long an overheated weapon waits before it cools [live, run64 and run65: 1.50 s at each of six attacks]. How fast it
 // then cools is the weapon's own (282 a second for the pulse blade).
@@ -65,6 +99,7 @@ struct Config {
     uint32_t kinds = 1u << (kPulseBlade - kKindFirst);
     bool Swings(int kind) const { return kind >= kKindFirst && kind <= kKindLast && (kinds >> (kind - kKindFirst) & 1); }
     bool on = false;
+    bool contact = false;     // `rules contact`; the numbers from here to `gameAttack` are `rules swing`'s
     int swings = 1;           // for one payment (the owner, after run66: "count should just be one for now"; it was 2)
     float wait = 3.0f;        // s after a swing for the next one
     bool payAtHit = false;    // `pay hit`: a swing through the air is free
@@ -110,7 +145,7 @@ void Lines(std::string_view text, F&& f) {
 
 // The words of this part (the others are the blade's: BladeConfig.h, BladeDrawConfig.h, HitsConfig.h, BladeSynth.h).
 inline bool Owns(const std::string& word) {
-    for (const char* w : {"sword", "swings", "wait", "pay", "price", "cool", "cool_wait", "attack", "mount", "kind"})
+    for (const char* w : {"sword", "rules", "swings", "wait", "pay", "price", "cool", "cool_wait", "attack", "mount", "kind"})
         if (word == w) return true;
     return false;
 }
@@ -124,12 +159,21 @@ inline bool SaysOff(std::string_view text) {
     return off;
 }
 
+// The last word on the rules is `rules swing`.
+inline bool SaysSwing(std::string_view text) {
+    bool swing = false;
+    detail::Lines(text, [&](int, const std::string& a, const std::string& b, const std::string& c) {
+        if (a == "rules" && c.empty() && (b == "swing" || b == "contact")) swing = b == "swing";
+    });
+    return swing;
+}
+
 // The text all parts of the blade go by. False: neither file is there.
 inline bool Effective(bool haveSword, const std::string& swordText, bool haveBlade, const std::string& bladeText, std::string* out) {
     if (haveSword && !SaysOff(swordText)) {
         std::string_view s = swordText;
         if (s.substr(0, 3) == "\xEF\xBB\xBF") s.remove_prefix(3);  // the mark belongs at a file's start only
-        *out = kPreset;
+        *out = SaysSwing(s) ? kPresetSwing : kPreset;
         out->append(s);
         return true;
     }
@@ -138,17 +182,24 @@ inline bool Effective(bool haveSword, const std::string& swordText, bool haveBla
 }
 // Without the preset: for a parser that has no word in it and counts lines by itself (the sound's).
 inline std::string_view OwnText(std::string_view text) {
-    return text.substr(0, sizeof(kPreset) - 1) == kPreset ? text.substr(sizeof(kPreset) - 1) : text;
+    for (const std::string_view p : {std::string_view(kPreset), std::string_view(kPresetSwing)})
+        if (text.substr(0, p.size()) == p) return text.substr(p.size());
+    return text;
 }
 // The preset's lines in front of such a text; 0: it is the blade's file.
-inline int LinesBefore(std::string_view text) { return text.substr(0, sizeof(kPreset) - 1) == kPreset ? kPresetLines : 0; }
+inline int LinesBefore(std::string_view text) {
+    return text.substr(0, sizeof(kPreset) - 1) == kPreset ? kPresetLines : text.substr(0, sizeof(kPresetSwing) - 1) == kPresetSwing ? kPresetSwingLines : 0;
+}
 
 inline Parse ParseWords(std::string_view text) {
     Parse r;
     Config& c = r.config;
     const int before = LinesBefore(text);
+    std::string idle;  // words of the other rule
     detail::Lines(text, [&](int n, const std::string& a, const std::string& b, const std::string& extra) {
         if (!Owns(a)) return;
+        for (const char* w : {"swings", "wait", "pay", "price", "cool", "cool_wait", "attack"})
+            if (n > before && a == w) idle += (idle.empty() ? "" : ", ") + a;
         char* end = nullptr;
         const float v = std::strtof(b.c_str(), &end);
         const bool num = !b.empty() && !*end && std::isfinite(v) && extra.empty();
@@ -156,6 +207,8 @@ inline Parse ParseWords(std::string_view text) {
             r.errors += (r.errors.empty() ? "line " : "; line ") + std::to_string(n - before) + ": " + what;
         };
         if (a == "sword") c.on = b != "off";
+        else if (a == "rules" && extra.empty() && (b == "contact" || b == "swing")) c.contact = b == "contact";
+        else if (a == "rules") wrong("rules takes contact or swing");
         else if (a == "swings" && num && v >= 1 && v <= 20 && v == std::floor(v)) c.swings = static_cast<int>(v);
         else if (a == "swings") wrong("swings takes a whole number from 1 to 20");
         else if (a == "wait" && num && v >= 0.5f && v <= 60) c.wait = v;
@@ -177,18 +230,22 @@ inline Parse ParseWords(std::string_view text) {
         else if (a == "mount" && extra.empty() && (b == "forearm" || b == "hand")) c.forearm = b == "forearm";
         else wrong("mount takes forearm or hand");
     });
+    if (c.contact && !idle.empty()) r.errors += (r.errors.empty() ? "" : "; ") + ("only `rules swing` goes by: " + idle);
     return r;
 }
 
 inline std::string Notes(const Config& c) {
     char s[520];
     char pays[120];
+    if (c.contact) std::snprintf(s, sizeof(s), "`rules contact`: it cuts by how fast it meets an enemy, and burns while it is in; being out costs energy, a swing nothing, and nothing heats; out along the %s; swung:",
+                                 c.forearm ? "forearm" : "barrel");
     if (c.gameAttack) std::snprintf(pays, sizeof(pays), "the game's own attack starts with it and pays for itself");
     else std::snprintf(pays, sizeof(pays), "takes %g energy, once; at the end %s", static_cast<double>(c.price),
                        c.cool ? "the weapon overheats, as after the game's attack" : "nothing heats");
-    std::snprintf(s, sizeof(s), "out and away for nothing; the first %s %s; %d swing%s for it, %g s for the next one; out along the %s; swung:",
-                  c.payAtHit ? "HIT" : "swing", pays, c.swings, c.swings == 1 ? "" : "s", static_cast<double>(c.wait),
-                  c.forearm ? "forearm" : "barrel");
+    if (!c.contact)
+        std::snprintf(s, sizeof(s), "out and away for nothing; the first %s %s; %d swing%s for it, %g s for the next one; out along the %s; swung:",
+                      c.payAtHit ? "HIT" : "swing", pays, c.swings, c.swings == 1 ? "" : "s", static_cast<double>(c.wait),
+                      c.forearm ? "forearm" : "barrel");
     std::string all = s;
     for (int k = kKindFirst; k <= kKindLast; ++k)
         if (c.Swings(k)) all += " " + std::to_string(k) + (k == kPulseBlade ? " (the pulse blade)" : "");

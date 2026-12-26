@@ -8,6 +8,9 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 **For v0.1.1:**
 
+- 🧪 **A sword that cuts whatever it goes through (untested in the headset).** Hold it out and boost through an enemy: how fast the blade meets them is what counts, your arm, your AC or theirs. Leave it
+  in, and it burns them until you pull it out. No more waiting after a swing: the sword costs energy while it is out instead, so put it away when you are done. A question by joeyohannes, game designer;
+  `rules swing` in `rubiconvr_sword.txt` brings the old rules back ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).
 - 🧪 **Comfort for fast flight (untested in the headset).** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you
   play. The mod now measures how much your view is moved by anything but your own head: a start, a stop or a turn counts much, a long steady boost little ([docs/COMFORT.md](docs/COMFORT.md)).
 - ✅ **Snap turns, and 🧪 a turning speed of your own (untested in the headset).** Flick the right stick, and your view turns by a step at once; your AC comes after it while your view stays

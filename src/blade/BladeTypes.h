@@ -46,6 +46,9 @@ struct Blade {
     uint32_t hits = 0;       // counts each hit (the hits' part)
     float energyShare = -1;  // 0..1 of the AC's energy left; -1: not read
     uint8_t arm = 0;         // the arm slot it is in (kArms)
+    double at = -1;          // when root and tip were read (seconds, as swungAt): it stands still with them in a pause
+    bool steady = false;     // the arm is the player's: tracked, posed by us, not on its way back from a jump. Else its way is no force
+    bool burns = false;      // `rules contact`: it is in an enemy and burns there
 };
 
 // What it costs and does. First values, overpowered on purpose (the owner): tuned in the headset later.
@@ -55,6 +58,9 @@ struct Tuning {
     float length = 9.0f;        // metres, out of the weapon
     float width = 0.35f;
     float damage = 4.0f;        // times the weapon's own slash
+    float burnDrain = 0;        // of the whole energy a second, on top of drainShare, while it burns in an enemy
+    float lunge = 0;            // energy units: what each lunge of a swing costs (push/SwordPush.cpp)
+    bool contact = false;       // `rules contact`: a blade that is out may cut at any time, not only in a swing
 };
 
 }  // namespace rv::blade

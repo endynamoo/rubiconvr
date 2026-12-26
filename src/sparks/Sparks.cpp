@@ -322,6 +322,9 @@ void AfterSolve(const vrik::Solution& s, const int bones[blade::kArms][3]) {
             in.share = hit.share;
             in.hitAt = V3{hit.at.x, hit.at.y, hit.at.z};
             in.hitIn = V3{hit.in.x, hit.in.y, hit.in.z};
+            in.contact = hit.contact;
+            in.pierced = hit.stab;
+            in.hitWay = V3{hit.way.x, hit.way.y, hit.way.z};
         }
         seen = has ? hit.count : 0;
         killed = has && hit.killed;
