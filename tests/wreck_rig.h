@@ -619,6 +619,23 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = float4(i.wen
         m.ibv = {m.ib->GetGPUVirtualAddress() + 2, static_cast<UINT>(iBytes), DXGI_FORMAT_R16_UINT};
     }
 
+    // Several meshes in one pair of buffers, as the parts of a mech are.
+    void LoadTogether(std::vector<Mesh>& all) {
+        Mesh one;
+        std::vector<size_t> vEnd, iEnd;
+        for (Mesh& m : all) {
+            m.first += static_cast<uint32_t>(one.i.size()), m.base += static_cast<int32_t>(one.v.size());
+            one.v.insert(one.v.end(), m.v.begin(), m.v.end()), one.i.insert(one.i.end(), m.i.begin(), m.i.end());
+            vEnd.push_back(one.v.size()), iEnd.push_back(one.i.size());
+        }
+        Load(one);
+        for (size_t k = 0; k < all.size(); ++k) {
+            Mesh& m = all[k];
+            m.v.assign(one.v.begin(), one.v.begin() + static_cast<ptrdiff_t>(vEnd[k])), m.i.assign(one.i.begin(), one.i.begin() + static_cast<ptrdiff_t>(iEnd[k]));
+            m.vb = one.vb, m.ib = one.ib, m.vbv = one.vbv, m.ibv = one.ibv;
+        }
+    }
+
     uint64_t Put(const void* data, size_t bytes) {
         const size_t room = (bytes + 255) & ~size_t{255};
         if (ringAt + room > kRingBytes) ringAt = 0;

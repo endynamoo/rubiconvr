@@ -68,7 +68,7 @@ struct MeshStory {
     std::vector<M34> palette;     // the newest whole one
     V3 feet;                      // ... and where its enemy stood
     Copied copied = Copied::No;
-    uint32_t askedAt = 0;
+    uint32_t askedAt = 0, seenAt = 0;  // frames
     int tries = 0;
 };
 struct KindStory {
@@ -244,6 +244,7 @@ public:
 
     // The next mesh to copy: with `copy` of a kind already named, with `pieces` as soon as it is known, a dead one's kind first. nullptr: none.
     MeshStory* NextToCopy(uint32_t frame, int* kind, int* number) {
+        KnownAlready();
         std::vector<size_t> order;
         for (const DeathStory& d : deaths_) order.push_back(d.kind);
         for (const uint64_t h : live_)
@@ -254,6 +255,31 @@ public:
             for (size_t m = 0; i < kinds_.size() && m < (words.pieces ? kinds_[i].mesh.size() : kinds_[i].said) && m < kinds_[i].mesh.size(); ++m) {
                 MeshStory& s = kinds_[i].mesh[m];
                 if (!Belongs(kinds_[i], s) || s.copied != Copied::No || (s.palette.empty() && !words.pieces) || s.spots.empty() || !s.b.targets || s.tries >= 8 || (s.askedAt && frame - s.askedAt < 90)) continue;
+                if (words.pieces && frame - s.seenAt > 60) continue;  // the copy goes in front of its own draw: not while nobody sees it
+                *kind = static_cast<int>(i) + 1;
+                *number = static_cast<int>(m) + 1;
+                return &s;
+            }
+        return nullptr;
+    }
+    // Kinds share their meshes (one mech with two guns is two kinds): what was read for one is there for all.
+    void KnownAlready() {
+        if (!words.pieces || words.copy) return;
+        Kept& k = Keep();
+        std::lock_guard lock(k.mutex);
+        for (KindStory& kind : kinds_)
+            for (MeshStory& m : kind.mesh)
+                if (m.copied == Copied::No && k.mesh.contains(m.key)) m.copied = Copied::Yes;
+    }
+    // Another one out of the same copy (`inIt`), of those that were not `done`.
+    template <class F>
+    MeshStory* NextIn(const std::vector<uint64_t>& done, const F& inIt, int* kind, int* number) {
+        if (!words.pieces) return nullptr;
+        KnownAlready();
+        for (size_t i = 0; i < kinds_.size(); ++i)
+            for (size_t m = 0; m < kinds_[i].mesh.size(); ++m) {
+                MeshStory& s = kinds_[i].mesh[m];
+                if (s.copied != Copied::No || s.spots.empty() || !s.b.targets || std::find(done.begin(), done.end(), s.key) != done.end() || !Belongs(kinds_[i], s) || !inIt(s)) continue;
                 *kind = static_cast<int>(i) + 1;
                 *number = static_cast<int>(m) + 1;
                 return &s;
@@ -331,11 +357,24 @@ private:
                 LoadRun(f, n, run, &matrices_);
                 const Whose w = WhoseAre(matrices_.data(), static_cast<int>(matrices_.size()), chars_.data(), static_cast<int>(chars_.size()));
                 if (w.who >= 0) {
-                    hit[hits++] = {&b, run, w, matrices_[0], matrices_.size()};
+                    // As many of them as stand near it: behind a single place in the world other numbers follow, which can look like bones.
+                    const Char& whom = chars_[static_cast<size_t>(w.who)];
+                    size_t good = 0;
+                    while (good < matrices_.size() && VLen(VSub(VPlace(matrices_[good]), whom.at)) <= 2 * ReachOf(whom)) ++good;
+                    hit[hits++] = {&b, run, w, matrices_[0], std::max<size_t>(good, 1)};
                     break;
                 }
                 at += static_cast<size_t>(run.count) * static_cast<size_t>(StrideOf(run.form)) - 4;
             }
+        }
+        // Once it is known where a mesh reads its bones, only those say whose the draw is. The same part hangs on the player's AC and on others, and
+        // what else is bound there (the bones of the frame before, a place in the world) can be near somebody it is no part of: an enemy got the
+        // player's gun for its own, and its pose stayed as it was from then on.
+        const uint16_t own = static_cast<uint16_t>(site.places.load(std::memory_order_relaxed));
+        if (own) {
+            const Hit* const its = std::find_if(hit, hit + hits, [&](const Hit& h) { return h.blob->place == own; });
+            if (its == hit + hits) hits = 0;
+            else std::swap(hit[0], hit[its - hit]);
         }
         ++looked;
         if (read) ++withBytes;
@@ -353,17 +392,28 @@ private:
             if (!s.hot) site.due.store(s.frame + (deaths_.empty() ? 90 : 45) + (static_cast<uint32_t>(s.site) & 31), std::memory_order_relaxed);
             return;
         }
+        // Too few bones there for what the mesh is known to have: it is the wrong place, taken for the bones' when the mesh was new. (A few that are
+        // none are a mech's own unused ones.)
+        if (own && s.whole && hit[0].run.form == Form::T34 && !hit[0].run.off) {
+            const uint32_t need = RowsOf(s.key);
+            uint32_t good = 0;
+            for (uint32_t r = 0; r < need; ++r) good += RowAt(t, *hit[0].blob, r, chars_[static_cast<size_t>(hit[0].w.who)], nullptr);
+            if (good * 4 < need * 3) {
+                if (++misses_[s.site] >= 3) {
+                    site.places.store(0, std::memory_order_relaxed);
+                    misses_.erase(s.site);
+                }
+                return;
+            }
+        }
         if (s.hot) misses_.erase(s.site);
         // The eye's own matrices are in the scene's constants, near the player: they are no draw's, when something else is.
-        if (std::any_of(hit, hit + hits, [&](const Hit& h) { return !chars_[static_cast<size_t>(h.w.who)].mine; }))
+        if (!own && std::any_of(hit, hit + hits, [&](const Hit& h) { return !chars_[static_cast<size_t>(h.w.who)].mine; }))
             hits = static_cast<int>(std::remove_if(hit, hit + hits, [&](const Hit& h) { return chars_[static_cast<size_t>(h.w.who)].mine && h.count < 3; }) - hit);
         // The bones' own place: where it was, else the longest run, of equals the first.
         int best = 0;
-        const uint16_t own = static_cast<uint16_t>(site.places.load(std::memory_order_relaxed));
-        for (int i = 1; i < hits; ++i) {
-            const bool isOwn = own && hit[i].blob->place == own, bestOwn = own && hit[best].blob->place == own;
-            if (isOwn || (!bestOwn && hit[i].blob->got > 0 && Longer(hit[i], hit[best]))) best = i;
-        }
+        for (int i = 1; i < hits && !own; ++i)
+            if (hit[i].blob->got > 0 && Longer(hit[i], hit[best])) best = i;
         std::swap(hit[0], hit[best]);
         const Char& c = chars_[static_cast<size_t>(hit[0].w.who)];
         const bool living = std::find(live_.begin(), live_.end(), c.handle) != live_.end();
@@ -411,6 +461,7 @@ private:
         MeshStory* m = MeshOf(k, s);
         if (!m) return;
         ++m->looks;
+        m->seenAt = s.frame;
         m->instances = std::max(m->instances, s.instances);
         if (s.hot && Since(nowMs, k.firstMs) > 1000) {  // (a frame in which all of them are noted, their other passes too by then)
             uint32_t& last = frames_[c.handle];
@@ -553,6 +604,13 @@ private:
         return Moved(m) || (!m.stayed && Kin(k, m));
     }
 
+    // A bone out of what was read of a palette. False: it is none, or nowhere near.
+    static bool RowAt(const Haul& t, const Blob& b, uint32_t row, const Char& whom, M34* out) {
+        M34 m;
+        if ((row + 1) * 48 > b.got || !LoadMatrix(reinterpret_cast<const float*>(t.data + b.at) + row * 12, Form::T34, &m) || VLen(VSub(VPlace(m), whom.at)) > 2 * ReachOf(whom)) return false;
+        if (out) *out = m;
+        return true;
+    }
     // One mesh of an enemy's pose in this frame.
     void Posing(const Haul& t, const Seen& s, const Hit& hit, const Char& c) {
         if (!words.pieces || hit.run.form != Form::T34 || hit.run.off) return;
@@ -561,9 +619,17 @@ private:
         p.feet = c.at;
         PoseItem i;
         i.key = s.key;
+        i.triangles = s.id.count / 3;
         i.va = hit.blob->va;
         i.room = hit.blob->bytes / 48;
         LoadRun(reinterpret_cast<const float*>(t.data + hit.blob->at), hit.blob->got / 4, hit.run, &i.rows);
+        // As many as the mesh has, one that is no bone where the one before it is: nothing hangs on it, or next to nothing.
+        if (const uint32_t need = RowsOf(s.key); need && !i.rows.empty()) {
+            const size_t had = std::min<size_t>(i.rows.size(), need);
+            i.rows.resize(need, i.rows[0]);
+            for (size_t r = 1; r < need; ++r)
+                if (!RowAt(t, *hit.blob, static_cast<uint32_t>(r), c, &i.rows[r]) && r >= had) i.rows[r] = i.rows[r - 1];
+        }
         p.item.push_back(std::move(i));
     }
     struct Counts {

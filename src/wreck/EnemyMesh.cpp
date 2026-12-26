@@ -290,10 +290,7 @@ bool IsWanted(const Rec& r) {
 
 // ---- Our thread: the copies --------------------------------------------------------------------------------------------------------
 
-void ReadCopy(Study& study) {
-    int kind = 0, number = 0;
-    MeshStory* m = study.Find(g_copy->Wanted().key, &kind, &number);
-    if (!m) return;
+void ReadOne(Study& study, MeshStory* m, int kind, int number) {
     m->copied = Copied::Failed;
     auto failed = [&] {
         Kept& k = Keep();
@@ -384,6 +381,39 @@ void ReadCopy(Study& study) {
         100.0 * f.wholeWeights / std::max(f.vertices, 1u), 100.0 * f.rigid / std::max(f.vertices, 1u), lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, study.KindOf(kind)->height, ms);
 }
 
+// All the meshes of a model lie in the same few buffers, and those are what was copied: so all of them are read out of it, not only the one that was
+// asked for. (One by one, a mech of 36 parts took 36 copies one after another, and seven of twenty-four enemies at the dam died before that, run103.)
+// Some milliseconds at a time: this thread must not miss a death. True: that was the last.
+bool ReadCopy(Study& study) {
+    static uint32_t turn = 0;
+    static std::vector<uint64_t> done;
+    if (turn != g_copy->Turn()) turn = g_copy->Turn(), done.clear();
+    const MeshCopy::Want& w = g_copy->Wanted();
+    const int64_t t0 = Ticks();
+    auto inIt = [&](const MeshStory& m) {
+        if (!(MeshCopy::Buffer{m.b.ib, m.b.ibBytes} == w.part[0])) return false;
+        book::Page page;
+        InputElement e[16];
+        VertexForm form;
+        const int n = book::Find(m.b.pso, &page) ? Study::Elements(page, e) : 0;
+        if (!n || !FormOf(e, n, &form)) return false;
+        for (int i = 0; i < n; ++i)
+            if (!e[i].perInstance && (e[i].slot >= kSlots || !w.part[1 + e[i].slot].va ||
+                                      !(MeshCopy::Buffer{m.b.vb[e[i].slot].BufferLocation, m.b.vb[e[i].slot].SizeInBytes} == w.part[1 + e[i].slot])))
+                return false;
+        return true;
+    };
+    for (;;) {
+        int kind = 0, number = 0;
+        MeshStory* m = study.Find(w.key, &kind, &number);
+        if (!m) m = study.NextIn(done, inIt, &kind, &number);
+        if (!m) return true;
+        done.push_back(m->key);
+        ReadOne(study, m, kind, number);
+        if (static_cast<double>(Ticks() - t0) / g_ticksPerMs > 6) return false;
+    }
+}
+
 void StepCopy(Study& study, uint32_t frame, bool wanted) {
     static uint32_t readyAt = 0;
     static bool broken = false;
@@ -428,9 +458,9 @@ void StepCopy(Study& study, uint32_t frame, bool wanted) {
             return;
         }
         case MeshCopy::State::Ready:
-            if (frame - readyAt > 120 && g_copy->GiveUp()) {  // it is not drawn any more: another time
+            if (frame - readyAt > 20 && g_copy->GiveUp()) {  // it is not drawn any more: another time, and the next one's turn. No try of its own: nothing failed
                 int kind = 0, number = 0;
-                if (MeshStory* m = study.Find(g_copy->Wanted().key, &kind, &number)) m->copied = Copied::No;
+                if (MeshStory* m = study.Find(g_copy->Wanted().key, &kind, &number)) m->copied = Copied::No, --m->tries;
             }
             return;
         case MeshCopy::State::Flying: {
@@ -438,9 +468,9 @@ void StepCopy(Study& study, uint32_t frame, bool wanted) {
             if (landed < 0) broken = true;
             if (landed <= 0) return;
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-            ReadCopy(study);
+            const bool all = ReadCopy(study);
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
-            g_copy->Done();
+            if (all) g_copy->Done();
             return;
         }
         default: return;
@@ -713,7 +743,7 @@ void OnEcl(ID3D12CommandQueue* queue, unsigned n, ID3D12CommandList* const* list
 
 // ---- For the rest of the feature, on threads of ours ---------------------------------------------------------------------------------
 
-bool Take(uint64_t handle, Body* out, TakeSay* say) {
+bool Take(uint64_t handle, Body* out, TakeSay* say, bool hurry) {
     TakeSay none;
     TakeSay& r = say ? *say : none;
     r = TakeSay{};
@@ -730,7 +760,7 @@ bool Take(uint64_t handle, Body* out, TakeSay* say) {
         const auto p = k.pose.find(handle);
         if (p == k.pose.end()) return no("it was not seen whole yet");
         t->pose = p->second;
-        uint64_t lost = 0, all = 0;
+        uint64_t lost = 0, unread = 0, all = 0;
         for (size_t i = 0; i < t->pose->item.size(); ++i) {
             const uint64_t key = t->pose->item[i].key;
             if (const auto m = k.mesh.find(key); m != k.mesh.end()) {
@@ -741,9 +771,13 @@ bool Take(uint64_t handle, Body* out, TakeSay* say) {
                 t->missing.push_back(key);
                 lost += f->second, all += f->second;
             } else {
-                return no("its meshes are not all read yet");
+                const uint64_t n = std::max(t->pose->item[i].triangles, 1u);
+                t->missing.push_back(key);
+                unread += n, all += n;
             }
         }
+        // It died before all of it was read: what is there comes apart, a small rest is gone in the blast. While it lives there is time.
+        if (unread && (!hurry || t->mesh.empty() || unread * 4 > all)) return no("its meshes are not all read yet");
         if (t->mesh.empty() || lost * 8 > all) return no("a part of it that matters cannot be read");
     }
     const V3 origin = t->origin = t->pose->feet;
@@ -1038,8 +1072,14 @@ PieceCosts CostsSoFar() {
 }
 
 void NotTheirs(uint64_t key) {
-    std::lock_guard lock(g_bannedMutex);
-    if (g_banned.size() < 256) g_banned.push_back(key);
+    {
+        std::lock_guard lock(g_bannedMutex);
+        if (g_banned.size() < 256) g_banned.push_back(key);
+    }
+    // The poses that have it: an enemy out of sight would keep its old one, wall and all (run103).
+    Kept& k = Keep();
+    std::lock_guard lock(k.mutex);
+    std::erase_if(k.pose, [&](const auto& p) { return std::any_of(p.second->item.begin(), p.second->item.end(), [&](const PoseItem& i) { return i.key == key; }); });
 }
 
 void WholeOnes(std::vector<uint64_t>* handles) {

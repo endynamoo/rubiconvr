@@ -106,7 +106,7 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_sword_push.txt", "on\nlog\nprobe\n"},
     {L"rubiconvr_sword_slash.txt", ""},
     {L"rubiconvr_sparks.txt", ""},
-    {L"rubiconvr_wreck.txt", "break\nstab tear\nslip 5.5\napart 1.2\nstand 0.45\nnudge 1.6\nburst 13\n"},
+    {L"rubiconvr_wreck.txt", "break\nrange 400\nstab tear\nslip 5.5\napart 1.2\nstand 0.45\nnudge 1.6\nburst 13\n"},
     {L"rubiconvr_boom.txt", ""},
     {L"rubiconvr_reload_sign.txt", ""},
     {L"rubiconvr_focus.txt", "sound on\n"},

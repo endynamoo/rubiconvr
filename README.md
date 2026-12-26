@@ -131,8 +131,8 @@ Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md
 
 An alpha, five days after its first commit. We test it in the headset every day, on a Quest 3 over Virtual Desktop.
 
-- **Played:** the AC test and five missions. We finished Grid 135 Cleanup, and Illegal Entry and the Wall with their bosses, played Destroy Artillery Installations, and lost Destroy the
-  Transport Helicopters. Most likely the whole game plays already, but nobody has looked.
+- **Played:** the AC test and seven missions. We finished Grid 135 Cleanup, Destroy the Tester AC, Attack the Dam Complex, and Illegal Entry and the Wall with their bosses. We played Destroy Artillery
+  Installations, and lost Destroy the Transport Helicopters. Most likely the whole game plays already, but nobody has looked.
 - **Next:** the beta, in about two weeks: missions that begin in your AC's head right away, what the first players find, and more missions.
 - **Later:** room scale 🧪, FSR frame generation, and a proper backward walk.
 - **Not planned:** a cockpit. The game has no cockpit model, and building one is a project of its own. If your team wants to take that on, fork this repo; we'd be glad to link to it.
@@ -166,7 +166,7 @@ from this page or [CLIPS.md](CLIPS.md) as well. A link back to the repo is appre
 The newest changes in short. ✅ means seen working in the headset. **[Every change, with how it works: CHANGELOG.md](CHANGELOG.md)**
 
 **December 26, 2026: v0.1.2, and a new name**
-- ✅ **Enemies come apart:** cut in two along your swing, broken by a stab, burst by your guns. 🧪 Small mechs in a crowded mission, and bosses: mended today, not flown yet.
+- ✅ **Enemies come apart:** cut in two along your swing, broken by a stab, burst by your guns. 🧪 Every small mech in a crowded mission, and bosses: mended today, not flown yet.
 - ✅ **A sword that cuts what it touches,** costs energy instead of a cooldown, and stabs too. 🧪 It burns while it stays in.
 - ✅ **Bigger explosions, and sparks** where your sword meets metal.
 - ✅ **A sign at each gun** that wants a reload.

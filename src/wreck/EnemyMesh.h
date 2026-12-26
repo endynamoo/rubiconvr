@@ -54,7 +54,8 @@ struct TakeSay {
     uint32_t triangles = 0;
 };
 // The enemy as it was last drawn, all its meshes from one frame. It may still live. False: say->why.
-bool Take(uint64_t handle, Body* out, TakeSay* say = nullptr);
+// `hurry`: it is dead, and there is no time to read the rest of it: up to a quarter may be missing.
+bool Take(uint64_t handle, Body* out, TakeSay* say = nullptr, bool hurry = false);
 // What was cut from the body last taken of that enemy: its draws are the pieces from the next frame on. False: `why`; the enemy stays whole.
 bool Show(const Broken& broken, const char** why = nullptr);
 // The pieces' places now, as many as Broken has, and the world's seconds since the death (slow motion counts slowly): the cuts cool by it.

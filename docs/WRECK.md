@@ -45,7 +45,7 @@ It needs native stereo's hooks (`rubiconvr_native.txt`, as shipped).
 |---|---|
 | `probe` | looks and writes to the log; changes nothing |
 | `copy` | ... and copies each kind's meshes out of the card's memory once, and says what they are |
-| `range <m>` | how far off enemies are looked at, 200 |
+| `range <m>` | how far off enemies are looked at, 200; the shipped words say 400: guns kill at that distance (run103) |
 | `pieces` | the meshes and poses of the enemies near are kept ready, and one of them can be drawn in pieces (below). Needs no `probe`, and says little in the log |
 | `way recorded\|submitted` | for tests: how a dead one's draws are told from others'. Without it what the draws themselves say decides |
 | `off` | |
@@ -194,6 +194,21 @@ possible (that character stands within its own height of there) and must not be 
 still stands there (`WhichOf`, `OursThere` in `PieceSwap.h`).
 
 The log: `breakup: learnt a mech while it lives`, `breakup: enemy X cut: 12 pieces in 4 bodies ...`, `... is left to the game: <why>`, `... pieces are gone after 22.0 s of the world`.
+
+## What a mission taught (2026-12-26, the Wall and the dam)
+
+In the AC test every enemy came apart; on the Wall 16 of 40, at the dam 18 of 38. The rest blew up in one piece, "not seen whole yet" or "not all read yet":
+
+- **Houses were taken for parts.** What stands within reach of a mech is asked for its bones: what never changes by a bit, while others move, is built into the map; what is much larger than the mech is no part of it.
+  Sparks and smoke are strips, and are not looked at at all: they had filled the table of draws.
+- **One copy per part.** All parts of a model lie in the same buffers, so one copy now serves them all, and a mesh that nobody sees no longer blocks the next for two seconds. One that dies before everything is read
+  comes apart as long as a quarter of it at most is missing.
+- **A gun of the player's for the enemy's.** The same part hangs on several mechs. Once it is known where a mesh reads its bones, only those say whose a draw is.
+- **The wrong place for its bones.** Beside a mesh's bones other numbers are bound that can look like bones. Now only bones near the mech count, and a place that has too few for the mesh is forgotten and looked for anew. Before, the
+  mech's pose stood still from then on.
+- **Too far off.** Guns kill at 300 m; enemies were looked at up to 200 m. The shipped words say `range 400`.
+
+`enemy_pieces_selftest --many` runs only the crowded street and the mech of 36 parts, in ten seconds. It should pass every time: one run in two failed while the last two faults were in.
 
 # The break and the motion
 

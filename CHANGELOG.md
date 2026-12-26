@@ -9,8 +9,8 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 **v0.1.2: Rubicon Eyes is now Coral Eyes.**
 
 - ✅ **Enemies come apart.** Kill one with the sword, and the cut goes through its own mesh along your real swing. Stab it, and it falls in two around the hole. Shoot it down, and it bursts into its own
-  parts. Seen on mechs, a rolling tank and the great gun turrets of the Wall. 🧪 In that mission most of the small mechs still blew up in one piece, and so did the boss: both are mended, and
-  the mending is untested in the headset ([docs/WRECK.md](docs/WRECK.md#joined-break)).
+  parts. Seen on mechs small and large, a rolling tank and the great gun turrets of the Wall. 🧪 In a crowded mission about half of the small mechs still blew up in one piece, and so did the boss: both are
+  mended, and the mending is untested in the headset ([docs/WRECK.md](docs/WRECK.md#joined-break)).
 - ✅ **A sword that cuts whatever it goes through.** Hold it out and boost through an enemy: how fast the blade meets them is what counts, your arm, your AC or theirs. No more waiting after a
   swing: the sword costs energy while it is out instead, so put it away when you are done. 🧪 Leave it in, and it burns them until you pull it out. An idea by joeyohannes, game designer; `rules swing` in
   `rubiconvr_sword.txt` brings the old rules back ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).
@@ -29,7 +29,7 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 - 🧪 **Softer landings for your eyes, a sword lunge that begins and ends softly, and the push of a boost in your hands (untested in the headset).** `steady` lets a fall end softly instead of in a single
   picture, and the lunge gather speed over a few frames; `rumble` is a soft hum in the hand a push comes from. All off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#the-cameras-own-movement)).
 - 🧪 **The game keeps its sound while its window is minimized (untested in the headset).** You go on hearing it for as long as you wear the headset ([docs/BACKGROUND-FOCUS.md](docs/BACKGROUND-FOCUS.md#the-sound)).
-- ✅ **The Wall is finished in VR, boss and all.** The fifth mission we played, and the third we won. The boss fell to the sword.
+- ✅ **Three more missions finished in VR:** the Wall, where the boss fell to the sword, Attack the Dam Complex, and Destroy the Tester AC. That makes seven missions played, five of them won.
 - **A new name, and a new team.** Coral Eyes works together with [Coral Vision](https://www.nexusmods.com/armoredcore6firesofrubicon/mods/392). Your settings stay, and your launcher updates as before.
 
 ## 2026-12-25, day four

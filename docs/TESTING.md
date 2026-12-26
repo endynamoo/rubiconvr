@@ -28,7 +28,7 @@ If you feel sick, stop. That is worth a report as well.
 
 **The Alpha (v0.1.2):**
 
-- We finished Grid 135 Cleanup, and Illegal Entry and the Wall with their bosses, played Destroy Artillery Installations and lost Destroy the Transport Helicopters. The other missions we have not seen in VR.
+- We finished Grid 135 Cleanup, Destroy the Tester AC, Attack the Dam Complex, and Illegal Entry and the Wall with their bosses, played Destroy Artillery Installations and lost Destroy the Transport Helicopters. The other missions we have not seen in VR.
 - We mostly fly one AC, on two legs. Reverse joints, four legs and tank treads play too, with your own arms, but the height of your eyes needs tuning on them.
 - A mission or the AC test begins with your AC seen from behind. Walk or boost a few steps, and you are in its head.
 - The game used to go silent when its window was minimized. It should keep its sound now, which nobody has heard in the headset yet. If it does go silent: click its button in the taskbar.

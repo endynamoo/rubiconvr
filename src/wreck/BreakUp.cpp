@@ -145,6 +145,14 @@ private:
             }
             if (far_ <= most) continue;
             some = true;
+            // A bone of its own far away: read while the game was writing it. That frame's pose is no good, the mesh is.
+            float bone = 0;
+            for (size_t i = 0; i < p.bind.size(); i += 1 + p.bind.size() / 400)
+                if (const uint16_t j = p.joint[i][0]; j < p.palette.size()) bone = std::max(bone, Len({p.palette[j].m[0][3], p.palette[j].m[1][3], p.palette[j].m[2][3]}));
+            if (bone > most) {
+                Log("breakup: enemy %08X: a part's bone was read %.0f m away: not that pose", static_cast<unsigned>(b.handle), bone);
+                continue;
+            }
             NotTheirs(p.key);
             Log("breakup: a mesh that reaches %.0f m from enemy %08X (%.0f m high) is no part of it", far_, static_cast<unsigned>(b.handle), height);
         }
@@ -216,7 +224,7 @@ private:
         while (PoseTime(d.handle) < d.tickMs && GetTickCount64() - from < kPoseWaitMs && !exiting::Leaving()) Sleep(4);
         Body body;
         TakeSay say;
-        if (!Take(d.handle, &body, &say)) return leave(say.why);
+        if (!Take(d.handle, &body, &say, true)) return leave(say.why);
         if (say.poseMs + kPoseOldMs < d.tickMs) {
             char old[96];
             std::snprintf(old, sizeof(old), "its last whole pose is of %llu ms before it died", static_cast<unsigned long long>(d.tickMs - say.poseMs));

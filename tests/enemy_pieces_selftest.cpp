@@ -4,7 +4,7 @@
 // the pieces drawn by themselves. Run:
 //   build\bin\enemy_pieces_selftest.exe          (`-v`: the module's log too; `--png <folder>`: pictures)
 // `--gpu`: on this PC's own card, some twenty seconds; `--debug`: only what we do with Direct3D ourselves, under its debug layer (which the
-// list hooks refuse).
+// list hooks refuse); `--many`: only the mech of many parts, some seconds.
 // It writes rubiconvr_wreck.txt next to itself and deletes it again.
 #include "wreck_rig.h"
 
@@ -45,7 +45,7 @@ Memory& Mem() {
 namespace {
 
 std::string g_png;
-bool g_hardware = false, g_debug = false;
+bool g_hardware = false, g_debug = false, g_many = false;
 
 Rigid Moved(V3 axis, float degrees, V3 about, V3 move) {
     const float a = degrees / 57.29578f / 2, l = VLen(axis);
@@ -664,6 +664,87 @@ void Joined(Stage& s) {
         }
         return false;
     };
+    // A mech of 36 parts, all in one pair of buffers, as the game's are: it is known as soon as one of three parts is (the dam, run103).
+    const auto ManyParts = [&] {
+        Body live;
+        static std::vector<rig::Mesh> part(36);
+        for (size_t i = 0; i < part.size(); ++i) part[i] = rig::Tower(1 + static_cast<int>(i % 2), 0.6f + 0.05f * static_cast<float>(i), 1 + 0.1f * static_cast<float>(i), 0);
+        g.LoadTogether(part);
+        const std::vector<const rig::Mesh*> had(g.body[3].mesh.begin(), g.body[3].mesh.end());
+        g.body[3].mesh.clear();
+        for (rig::Mesh& m : part) g.body[3].mesh.push_back(&m);
+        g.body[3].now.clear(), g.body[3].before.clear(), g.body[3].nowVa.clear();
+        g.body[3].handle = next++, g.body[3].deadMs = 0, g.body[3].drawn = true, g.body[3].ap = 472;
+        g.body[3].at = VAdd(g.body[0].at, {place % 2 ? 17.0f : -15.0f, 1, 17 + 8.0f * static_cast<float>(place / 2)}), ++place;
+        int posed = 0, read = 0;
+        for (int i = 1; i <= 900 && !read; ++i) {
+            Run(g, 1);
+            const bool all = wreck::Take(g.body[3].handle, &live, &g_said) && live.parts.size() == part.size();
+            if (!posed && (all || std::strcmp(g_said.why, "it was not seen whole yet") != 0)) posed = i;
+            if (all) read = i;
+        }
+        std::printf("      a mech of 36 parts: seen whole after %d frames, read after %d%s%s (%zu parts, %d missing, pose %llu ms old)\n", posed, read, *g_said.why ? "; " : "", g_said.why, live.parts.size(), g_said.missing,
+                    static_cast<unsigned long long>(GetTickCount64() - g_said.poseMs));
+        for (size_t i = 0; !read && i < part.size(); ++i) {
+            const float tall = 1 + 0.1f * static_cast<float>(i);
+            if (std::none_of(live.parts.begin(), live.parts.end(), [&](const wreck::Part& p) {
+                    float y = 0;
+                    for (const V3& v : p.bind) y = std::max(y, v.y);
+                    return std::fabs(y - tall) < 0.02f;
+                }))
+                std::printf("      DBG missing part %zu of %d bones\n", i, part[i].bones);
+        }
+        Check(read && read - posed < 40, "a mech of many parts is read in one go, not part by part");
+        const uint64_t many = g.body[3].handle;
+        dies(wreck::By::Gun, {0, 1, 0}, false);
+        Check(until([&] { return FallenNow(many).there; }) && FallenNow(many).pieces > 4, "... and comes apart");
+        g.body[3].mesh.assign(had.begin(), had.end());
+        g.body[3].now.clear(), g.body[3].before.clear(), g.body[3].nowVa.clear();
+        g.body[3].ap = 470;
+    };
+    // A mission is no empty hall (run102, the Wall): a new kind of mech stands among ninety things that are built into the map, and by a gate that swings.
+    const auto AmongHouses = [&] {
+        Body live;
+        static std::vector<rig::Mesh> crowd(90);
+        static rig::Mesh gate = rig::Tower(3, 40, 30, 0);
+        const V3 here = VAdd(g.body[0].at, {place % 2 ? 17.0f : -15.0f, 1, 17 + 8.0f * static_cast<float>(place / 2)});
+        const size_t before = g.scenery.size();
+        for (size_t i = 0; i < crowd.size(); ++i) {
+            crowd[i] = rig::Tower(1 + static_cast<int>(i % 3), 1.5f, 2, 0);
+            g.Load(crowd[i]);
+            rig::Body b;
+            const float turn = 6.2832f * static_cast<float>(i) / 90, far_ = 4 + static_cast<float>(i % 5);
+            b.mesh = {&crowd[i]}, b.at = VAdd(here, {far_ * std::cos(turn), 0, far_ * std::sin(turn)}), b.still = true;
+            g.scenery.push_back(b);
+        }
+        g.Load(gate);
+        rig::Body swings;
+        swings.mesh = {&gate}, swings.at = VAdd(here, {2, 0, 3});
+        g.scenery.push_back(swings);
+        Write("break\n");
+        g.body[3].handle = next++, g.body[3].deadMs = 0, g.body[3].drawn = true, g.body[3].speed = {}, g.body[3].at = here, g.body[3].ap = 471, ++place;
+        for (int i = 0; i < 1500 && !(wreck::Take(g.body[3].handle, &live, &g_said) && live.parts.size() == 4 && GetTickCount64() - g_said.poseMs < 250); ++i) Run(g, 1);
+        std::printf("      among ninety houses and a gate: taken with %zu parts, %llu ms old%s%s\n", live.parts.size(), static_cast<unsigned long long>(GetTickCount64() - g_said.poseMs), *g_said.why ? "; " : "", g_said.why);
+        Check(live.parts.size() == 4 && GetTickCount64() - g_said.poseMs < 250, "a mech among the houses of a mission is known, and none of them is taken for a part of it");
+        const uint64_t among = g.body[3].handle;
+        dies(wreck::By::Sword, {0.1f, 0.72f, -0.687f}, false);
+        Check(until([&] { return FallenNow(among).there; }) && FallenNow(among).pieces > 4, "... and comes apart");
+        g_still = true;  // a long pause: nobody moves at all
+        for (rig::Body& b : g.body) b.still = true;
+        Run(g, 400);
+        for (rig::Body& b : g.body) b.still = false;
+        g_still = false;
+        Run(g, 60);
+        Check(wreck::Take(g.body[1].handle, &live, &g_said) && live.parts.size() == 4 && GetTickCount64() - g_said.poseMs < 250, "after a pause in which nobody stirred the living are still known");
+        g.scenery.resize(before);
+        g.body[3].ap = 470;
+    };
+    if (g_many) {
+        Write("break\n");
+        Run(g, 60);
+        AmongHouses();
+        return ManyParts();
+    }
     const uint64_t first = alive();
     dies(wreck::By::Gun, {}, false);
     Run(g, 40);
@@ -774,42 +855,8 @@ void Joined(Stage& s) {
     const bool known = wreck::Take(seen, &live, &g_said);
     std::printf("      beside one in pieces, told at the submit: the pose of a living one is %llu ms old, %zu parts\n", static_cast<unsigned long long>(known ? GetTickCount64() - g_said.poseMs : 0), live.parts.size());
     Check(known && live.parts.size() == 4 && GetTickCount64() - g_said.poseMs < 250, "... the living with the same meshes are still known");
-    // A mission is no empty hall (run102, the Wall): a new kind of mech stands among ninety things that are built into the map, and by a gate that swings.
-    {
-        static std::vector<rig::Mesh> crowd(90);
-        static rig::Mesh gate = rig::Tower(3, 40, 30, 0);
-        const V3 here = VAdd(g.body[0].at, {place % 2 ? 17.0f : -15.0f, 1, 17 + 8.0f * static_cast<float>(place / 2)});
-        const size_t before = g.scenery.size();
-        for (size_t i = 0; i < crowd.size(); ++i) {
-            crowd[i] = rig::Tower(1 + static_cast<int>(i % 3), 1.5f, 2, 0);
-            g.Load(crowd[i]);
-            rig::Body b;
-            const float turn = 6.2832f * static_cast<float>(i) / 90, far_ = 4 + static_cast<float>(i % 5);
-            b.mesh = {&crowd[i]}, b.at = VAdd(here, {far_ * std::cos(turn), 0, far_ * std::sin(turn)}), b.still = true;
-            g.scenery.push_back(b);
-        }
-        g.Load(gate);
-        rig::Body swings;
-        swings.mesh = {&gate}, swings.at = VAdd(here, {2, 0, 3});
-        g.scenery.push_back(swings);
-        Write("break\n");
-        g.body[3].handle = next++, g.body[3].deadMs = 0, g.body[3].drawn = true, g.body[3].speed = {}, g.body[3].at = here, g.body[3].ap = 471, ++place;
-        for (int i = 0; i < 1500 && !(wreck::Take(g.body[3].handle, &live, &g_said) && live.parts.size() == 4 && GetTickCount64() - g_said.poseMs < 250); ++i) Run(g, 1);
-        std::printf("      among ninety houses and a gate: taken with %zu parts, %llu ms old\n", live.parts.size(), static_cast<unsigned long long>(GetTickCount64() - g_said.poseMs));
-        Check(live.parts.size() == 4 && GetTickCount64() - g_said.poseMs < 250, "a mech among the houses of a mission is known, and none of them is taken for a part of it");
-        const uint64_t among = g.body[3].handle;
-        dies(wreck::By::Sword, {0.1f, 0.72f, -0.687f}, false);
-        Check(until([&] { return FallenNow(among).there; }) && FallenNow(among).pieces > 4, "... and comes apart");
-        g_still = true;  // a long pause: nobody moves at all
-        for (rig::Body& b : g.body) b.still = true;
-        Run(g, 400);
-        for (rig::Body& b : g.body) b.still = false;
-        g_still = false;
-        Run(g, 60);
-        Check(wreck::Take(g.body[1].handle, &live, &g_said) && live.parts.size() == 4 && GetTickCount64() - g_said.poseMs < 250, "after a pause in which nobody stirred the living are still known");
-        g.scenery.resize(before);
-        g.body[3].ap = 470;
-    }
+    AmongHouses();
+    ManyParts();
     Write("break\nlife 1\nsink 0.2\n");
     const uint64_t last = alive();
     dies(wreck::By::Gun, {}, false);
@@ -863,6 +910,7 @@ void LiveTests() {
         b.mesh = {&crate[i]}, b.at = {991, 18, -276.0f + 7.0f * static_cast<float>(i)}, b.still = true;
         g.scenery.push_back(b);
     }
+    if (g_many) return Joined(s);
     Body body;
     Check(!wreck::Take(one, &body, &g_said) && *g_said.why, "nothing seen yet: nothing to take, and why");
 
@@ -1138,6 +1186,7 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[i], "-v") == 0) g_verbose = true;
         if (std::strcmp(argv[i], "--gpu") == 0) g_hardware = true;
         if (std::strcmp(argv[i], "--debug") == 0) g_debug = true;
+        if (std::strcmp(argv[i], "--many") == 0) g_many = true;
         if (std::strcmp(argv[i], "--png") == 0 && i + 1 < argc) g_png = argv[++i];
     }
     wchar_t path[MAX_PATH]{};

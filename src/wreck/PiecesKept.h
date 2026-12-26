@@ -34,6 +34,7 @@ struct CachedMesh {
 constexpr uint64_t kNoAddress = 1ull << 63;
 struct PoseItem {
     uint64_t key = 0, va = 0;
+    uint32_t triangles = 0;
     uint32_t room = 0;                   // rows of the game's buffer
     std::vector<M34> rows;               // world
 };
