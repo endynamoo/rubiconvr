@@ -95,7 +95,7 @@ inline constexpr Setting kSettings[] = {
     {On::Headset, Kind::Number, L"Height", L"How tall you are, so that the magazines hang at your hips.", {}, 100, 230, 1, L" cm", As::Whole, false,
      {{L"rubiconvr_reload.txt", "height", "height"}}, 175},
     // Comfort (docs/COMFORT.md): the words of comfort/ComfortConfig.h. The page's three cards are sets of them (kComfortKey).
-    {On::Comfort, Kind::Choice, L"Vignette", L"The edges darken while you move. It helps many pilots, not all.", {L"Off", L"Light", L"Medium", L"Strong"}, 0, 3, 1, L"", As::Pick, true,
+    {On::Comfort, Kind::Choice, L"Vignette", L"The edges darken while you move. It can help many, not all.", {L"Off", L"Light", L"Medium", L"Strong"}, 0, 3, 1, L"", As::Pick, true,
      {{L"rubiconvr_comfort.txt", "vignette", "vignette"}}, 0},
     {On::Comfort, Kind::Choice, L"Shape", L"Where the edges close. Floor keeps the ground in sight.", {L"Round", L"Sides", L"Floor"}, 0, 2, 1, L"", As::Pick, true,
      {{L"rubiconvr_comfort.txt", "shape", "shape"}}, 0},
@@ -103,7 +103,7 @@ inline constexpr Setting kSettings[] = {
      {{L"rubiconvr_comfort.txt", "narrow", "narrow"}}, 0},
     {On::Comfort, Kind::Switch, L"Blink", L"A short dark moment when you turn in steps or boost to the side.", {}, 0, 1, 1, L"", As::Named, true,
      {{L"rubiconvr_comfort.txt", "blink", "blink", "on"}}, 0},
-    {On::Comfort, Kind::Choice, L"Frame", L"Something near you that holds still. It helps some pilots, not all.", {L"None", L"Visor", L"Cockpit"}, 0, 2, 1, L"", As::Pick, true,
+    {On::Comfort, Kind::Choice, L"Frame", L"Something near you that holds still. It can help some, not all.", {L"None", L"Visor", L"Cockpit"}, 0, 2, 1, L"", As::Pick, true,
      {{L"rubiconvr_comfort.txt", "around", "around"}}, 0},
     {On::Comfort, Kind::Choice, L"Crosses", L"Small crosses that hang still in your room.", {L"Off", L"Moving", L"Always"}, 0, 2, 1, L"", As::Pick, true,
      {{L"rubiconvr_comfort.txt", "crosses", "crosses"}}, 0},
