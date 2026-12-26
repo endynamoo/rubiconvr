@@ -31,6 +31,7 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
   picture, and the lunge gather speed over a few frames; `rumble` is a soft hum in the hand a push comes from. All off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#the-cameras-own-movement)).
 - 🧪 **The game keeps its sound while its window is minimized (untested in the headset).** You go on hearing it for as long as you wear the headset ([docs/BACKGROUND-FOCUS.md](docs/BACKGROUND-FOCUS.md#the-sound)).
 - ✅ **Three more missions finished in VR:** the Wall, where the boss fell to the sword, Attack the Dam Complex, and Destroy the Tester AC. That makes seven missions played, five of them won.
+- **Two mission films:** ["We Took the Wall"](https://www.youtube.com/watch?v=rKw64yasUok) and ["Two Mechs, One Pass"](https://www.youtube.com/watch?v=eJwFgOfJ76s), the dam. And number 1 in UnflatVR's Hot 10.
 - **A new name, and a new team.** Coral Eyes works together with [Coral Vision](https://www.nexusmods.com/armoredcore6firesofrubicon/mods/392). Your settings stay, and your launcher updates as before.
 
 ## 2026-12-25, day four
