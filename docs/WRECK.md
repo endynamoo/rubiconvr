@@ -295,6 +295,9 @@ One that dies in the air over ground nobody knows falls out of sight.
 
 `DeathWatch.h` (the rule), `DeathWatch.cpp` (the thread): in play each character near is looked at every 12 ms, about twenty small guarded reads each; nothing is written.
 
+In Hybrid mode (docs/HYBRID.md) there is no sword of ours. A death counts as the sword's there when a melee weapon's trigger was pulled within the last 1.8 s, the enemy's hull was within 14 m of the player, and the blow took a tenth of its AP at
+least. The game's own swing has no plane we know: the cut is level, a little aslant, one way or the other by the enemy's number. Not flown yet.
+
 | | |
 |---|---|
 | Dead | no AP, or the game's "it is to die" bit, and it was seen alive before |

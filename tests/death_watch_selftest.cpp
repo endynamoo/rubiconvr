@@ -62,6 +62,37 @@ struct Fight {
     int Late() const { return static_cast<int>(told - diedAt); }
 };
 
+// Hybrid mode: the game swings its own sword, and nobody but the trigger and the blow says so.
+void OwnSlashTests() {
+    auto kill = [](bool slash, float z, int blow, uint64_t by) {
+        Fight g;
+        g.foe.place = {0, 0, z};
+        g.f.slash = slash;
+        g.Run(400);
+        g.foe.ap -= blow;
+        g.Run(60);
+        g.Die(by);
+        g.Run(200);
+        return g.dead.empty() ? Death{} : g.dead[0];
+    };
+    Fight whole;
+    const int most = whole.foe.apMost;
+    const Death d = kill(true, 9, most / 3, kPlayer);
+    Check(d.by == By::Sword && !d.stab && d.strength > 0.9f, "own slash: beside the player, with a heavy blow: by the sword");
+    Check(std::fabs(Len(d.normal) - 1) < 1e-3f && d.normal.y > 0.8f && std::fabs(Dot(d.normal, d.dir)) < 1e-3f, "own slash: a level cut, a little aslant");
+    Check(kill(false, 9, most / 3, kPlayer).by == By::Gun, "own slash: no trigger was pulled: a gun");
+    Check(kill(true, 60, most / 3, kPlayer).by == By::Gun, "own slash: 60 m away: a gun, though the trigger was pulled");
+    Check(kill(true, 9, 0, 77).by == By::Other, "own slash: somebody else killed it: not ours");
+    Fight shot;  // the last bullet of a rifle, at a sword's length
+    shot.foe.place = {0, 0, 9};
+    shot.foe.ap = 80;
+    shot.f.slash = true;
+    shot.Run(400);
+    shot.Die(kPlayer);
+    shot.Run(200);
+    Check(shot.dead.size() == 1 && shot.dead[0].by == By::Gun, "own slash: a light blow is a bullet's");
+}
+
 void GunTests() {
     Fight g;
     g.f.gun[1] = {true, {1.5f, 5, 2}, Unit(V3{-1.5f, 0.5f, 78})};
@@ -510,6 +541,7 @@ void ReaderTests() {
 }  // namespace
 
 int main() {
+    OwnSlashTests();
     GunTests();
     OtherTests();
     SwordTests();
