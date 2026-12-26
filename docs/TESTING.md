@@ -31,7 +31,7 @@ If you feel sick, stop. That is worth a report as well.
 - We finished Grid 135 Cleanup and Illegal Entry with its boss, played Destroy Artillery Installations and lost Destroy the Transport Helicopters. What comes after them we have not seen in VR.
 - We mostly fly one AC, on two legs. Reverse joints, four legs and tank treads play too, with your own arms, but the height of your eyes needs tuning on them.
 - A mission or the AC test begins with your AC seen from behind. Walk or boost a few steps, and you are in its head.
-- **The game goes silent when another window has the focus,** and stays so until it has it back: click once on the game's window. We are on it.
+- **The game goes silent when its window is minimized** (another window in front of it does no harm): click its button in the taskbar. `sound on` in `rubiconvr_focus.txt` keeps the sound, and becomes the default once it has been heard in the headset.
 - Only Quest Touch controllers are tested, over Virtual Desktop, in both play modes. In Hybrid mode nobody has tried an Xbox pad, flight sticks, or keyboard and mouse yet.
   With keyboard and mouse the game's window must be in front.
 - **In Motion mode it is hard to see which weapon needs a reload.** A clear sign on each weapon is next on our list. Until then: an empty gun throws its magazine out, and fresh ones glow
