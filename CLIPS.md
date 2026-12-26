@@ -4,6 +4,24 @@ Every clip of [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first. 
 otherwise, a clip is the flat game window, recorded on the PC; the pilot name is blurred. Many clips on one page: give it a moment to load.
 From December 24, 2026 on they run at 60 pictures a second, and hard flicker is softened.
 
+## 2026-12-26, day five
+
+**Cut it in half.** One swing in the AC test, and the cut goes through the mech's own armour. The top slides off, the legs fold, and the pieces lie there until it all blows up.
+
+<p align="center">
+  <img src="assets/cut-in-half.webp" width="640" alt="A white mech in the test hall is cut through the middle in a shower of sparks; the upper half slides off, the glowing cut cools, the legs fold, and what lies on the ground blows up">
+</p>
+
+*The AC test (day five), in Motion mode.*
+
+**Fly through a tank.** No swing: the sword is held out, and the AC boosts straight through. A viewer asked whether that would work. Now it does.
+
+<p align="center">
+  <img src="assets/cut-by-contact.webp" width="640" alt="From the AC's head, at the foot of the Wall: a rolling artillery tank comes closer, the green sword is held out, and the AC flies through it; the tank is cut in two in a great ball of fire">
+</p>
+
+*The Wall (day five), in Motion mode. The idea is by joeyohannes, game designer.*
+
 ## 2026-12-24, day three
 
 **Took it down.** This boss beat us on day one. On day three it lost, to a sword you swing yourself.

@@ -26,16 +26,16 @@ If you feel sick, stop. That is worth a report as well.
 
 <!-- Filled in by the maintainers for each test version. -->
 
-**The Alpha (v0.1.0):**
+**The Alpha (v0.1.2):**
 
-- We finished Grid 135 Cleanup and Illegal Entry with its boss, played Destroy Artillery Installations and lost Destroy the Transport Helicopters. What comes after them we have not seen in VR.
+- We finished Grid 135 Cleanup, and Illegal Entry and the Wall with their bosses, played Destroy Artillery Installations and lost Destroy the Transport Helicopters. The other missions we have not seen in VR.
 - We mostly fly one AC, on two legs. Reverse joints, four legs and tank treads play too, with your own arms, but the height of your eyes needs tuning on them.
 - A mission or the AC test begins with your AC seen from behind. Walk or boost a few steps, and you are in its head.
-- **The game goes silent when its window is minimized** (another window in front of it does no harm): click its button in the taskbar. `sound on` in `rubiconvr_focus.txt` keeps the sound, and becomes the default once it has been heard in the headset.
+- The game used to go silent when its window was minimized. It should keep its sound now, which nobody has heard in the headset yet. If it does go silent: click its button in the taskbar.
 - Only Quest Touch controllers are tested, over Virtual Desktop, in both play modes. In Hybrid mode nobody has tried an Xbox pad, flight sticks, or keyboard and mouse yet.
   With keyboard and mouse the game's window must be in front.
-- **In Motion mode it is hard to see which weapon needs a reload.** A clear sign on each weapon is next on our list. Until then: an empty gun throws its magazine out, and fresh ones glow
-  orange at your hips. Or set Reload to Auto on the launcher's Combat page.
+- **Some enemies still blow up in one piece** instead of coming apart: one that dies the moment you first see it, and perhaps others in a crowded mission. Tell us which mission it was.
+- The start of a large mission, and its biggest fights, can drop some frames.
 - We have only seen FSR 4 itself. FSR 3.1, which cards without FSR 4 get, is untested: tell us how it looks.
 - DLSS is not in the download yet: we wait for NVIDIA's approval.
 - The help with aiming does not see walls: a shot can go to an enemy behind one.

@@ -6,34 +6,31 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 
 ## 2026-12-26, day five
 
-**For v0.1.2:**
+**v0.1.2: Rubicon Eyes is now Coral Eyes.**
 
-- 🧪 **The game keeps its sound while its window is minimized (untested in the headset).** It was never the focus: the game goes silent when its window goes down to the taskbar. With `sound on` in
-  `rubiconvr_focus.txt` you go on hearing it for as long as you wear the headset ([docs/BACKGROUND-FOCUS.md](docs/BACKGROUND-FOCUS.md#the-sound)).
-- 🧪 **A sword lunge that begins and ends softly (untested in the headset).** While `steady` is on, the lunge to an enemy gathers speed over a few frames and slows down the same way: at most 3 m/s
-  of yours from one picture to the next, where it was up to 27, and the blow lands a few hundredths of a second later. With `steady` off it is exactly the lunge you know ([docs/COMFORT.md](docs/COMFORT.md#the-swords-lunge)).
-- 🧪 **Enemies come apart (untested in the headset, behind `rubiconvr_wreck.txt`).** Kill one with the sword, and the cut goes through its own mesh along your real swing: the top slides off, the legs buckle.
-  Stab it, and it stands with a glowing hole and folds; shoot it down, and it bursts into its own parts. In the slow motion they fall slowly too ([docs/WRECK.md](docs/WRECK.md#joined-break)).
-- ✅ **Comfort for fast flight.** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you
-- 🧪 **A sword that cuts whatever it goes through (untested in the headset).** Hold it out and boost through an enemy: how fast the blade meets them is what counts, your arm, your AC or theirs. Leave it
-  in, and it burns them until you pull it out. No more waiting after a swing: the sword costs energy while it is out instead, so put it away when you are done. A question by joeyohannes, game designer;
-  `rules swing` in `rubiconvr_sword.txt` brings the old rules back ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).
-- 🧪 **Comfort for fast flight (untested in the headset).** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you
-  play. The mod now measures how much your view is moved by anything but your own head: a start, a stop or a turn counts much, a long steady boost little ([docs/COMFORT.md](docs/COMFORT.md)).
+- ✅ **Enemies come apart.** Kill one with the sword, and the cut goes through its own mesh along your real swing. Stab it, and it falls in two around the hole. Shoot it down, and it bursts into its own
+  parts. Seen on mechs, a rolling tank and the great gun turrets of the Wall. 🧪 In that mission most of the small mechs still blew up in one piece, and so did the boss: both are mended, and
+  the mending is untested in the headset ([docs/WRECK.md](docs/WRECK.md#joined-break)).
+- ✅ **A sword that cuts whatever it goes through.** Hold it out and boost through an enemy: how fast the blade meets them is what counts, your arm, your AC or theirs. No more waiting after a
+  swing: the sword costs energy while it is out instead, so put it away when you are done. 🧪 Leave it in, and it burns them until you pull it out. An idea by joeyohannes, game designer; `rules swing` in
+  `rubiconvr_sword.txt` brings the old rules back ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).
+- ✅ **Bigger explosions when an enemy dies.** Around the game's own: a rolling ball of fire with real depth in both eyes that turns to black smoke, dust that runs out along the ground, and glowing
+  splinters that draw smoke and jump off the floor. A cut or a stab gets a small one at the wound, then the big one. Never more than three flashes a second ([docs/BOOM.md](docs/BOOM.md)).
+- ✅ **A sign at each gun that wants a reload.** A small picture beside the gun, for the corner of your eye: how many rounds are left when it gets low, an amber ring when it is empty, and what to do
+  next, the magazine and then the part on top. It goes at once when the gun is loaded, and never stands in your line of fire ([docs/RELOAD.md](docs/RELOAD.md#the-sign-at-the-gun)).
+- ✅ **Comfort for fast flight.** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you play. The mod measures how much
+  your view is moved by anything but your own head: a start, a stop or a turn counts much, a long steady boost little ([docs/COMFORT.md](docs/COMFORT.md)).
+- ✅ **A view that closes while the AC throws you about.** Light, medium or strong; round, only the sides, or with the ground left in sight. Your own head never closes it. You can also take up to 30
+  degrees off either side for good, and have a short dark at snap turns and quick boosts ([docs/COMFORT.md](docs/COMFORT.md#the-view)).
+- ✅ **Things that stand still with you while the world flies past.** A cockpit around your seat, or a helmet's visor; thin crosses in the air, and a level horizon. They come up while you fly, and leave
+  the middle of your view free. Turn your head until the mech comes round after you, and the cockpit comes round with it ([docs/COMFORT.md](docs/COMFORT.md#the-anchors)).
 - ✅ **Snap turns, and 🧪 a turning speed of your own (untested in the headset).** Flick the right stick, and your view turns by a step at once; your AC comes after it while your view stays
-  where it is. Walking goes where you look from the first moment. Or keep turning smoothly, slower or faster. Both are off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#turning)).
-- 🧪 **Softer landings for your eyes, and the push of a boost in your hands (untested in the headset).** `steady` lets a fall end softly instead of in a single picture, `rumble` is a soft hum in the
-  hand a push comes from, and the view that closes now begins with your button, before the boost. All off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#the-cameras-own-movement)).
-- ✅ **A view that closes while the AC throws you about.** Light, medium or strong (🧪 the light one was too faint in the headset and came closer); round, only the sides, or with the ground left in sight. Your own head never closes it. You can also take up to 30
-  degrees off either side for good, which spares the graphics card work, and have a short dark at snap turns and quick boosts ([docs/COMFORT.md](docs/COMFORT.md#the-view)).
-- ✅ **Things that stand still with you while the world flies past.** A cockpit around your seat, or a helmet's visor (🧪 closer now, with a line of light: it was taken for the headset's own edge); thin crosses in the air, and a level horizon. They stay with your room, not with the
-  AC, come up while you fly, and leave the middle of your view free wherever you look. 🧪 When you turn your head and the mech comes round after you, the cockpit now comes round with it
-  ([docs/COMFORT.md](docs/COMFORT.md#the-anchors)).
-- 🧪 **A sign at each gun that wants a reload (untested in the headset).** A small picture beside the gun, for the corner of your eye: how many rounds are left when it gets low, an amber ring when it is
-  empty, and what to do next, the magazine and then the part on top. Each gun has its own; it goes at once when the gun is loaded, never stands in your line of fire, and waits at the edge of your view when
-  your arm hangs down. Behind `rubiconvr_reload_sign.txt` for now ([docs/RELOAD.md](docs/RELOAD.md#the-sign-at-the-gun)).
-- ðŸ§ª **Bigger explosions when an enemy dies (untested in the headset).** Around the game's own: a rolling ball of fire with real depth in both eyes that turns to black smoke, dust that runs out along the
-  ground, glowing splinters that draw smoke and jump off the floor. A cut or a stab gets a small one at the wound, then the big one. Never more than three flashes a second. Off until you ask for it ([docs/BOOM.md](docs/BOOM.md)).
+  where it is. Or keep turning smoothly, slower or faster. Both are off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#turning)).
+- 🧪 **Softer landings for your eyes, a sword lunge that begins and ends softly, and the push of a boost in your hands (untested in the headset).** `steady` lets a fall end softly instead of in a single
+  picture, and the lunge gather speed over a few frames; `rumble` is a soft hum in the hand a push comes from. All off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#the-cameras-own-movement)).
+- 🧪 **The game keeps its sound while its window is minimized (untested in the headset).** You go on hearing it for as long as you wear the headset ([docs/BACKGROUND-FOCUS.md](docs/BACKGROUND-FOCUS.md#the-sound)).
+- ✅ **The Wall is finished in VR, boss and all.** The fifth mission we played, and the third we won. The boss fell to the sword.
+- **A new name, and a new team.** Coral Eyes works together with [Coral Vision](https://www.nexusmods.com/armoredcore6firesofrubicon/mods/392). Your settings stay, and your launcher updates as before.
 
 ## 2026-12-25, day four
 
@@ -56,7 +53,7 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 
 ## 2026-12-24, day three
 
-**After the Alpha, for v0.1.1:**
+**After the Alpha, for v0.1.2:**
 
 - ✅ **The launcher's front page has the release's name,** out of the version number: "v0.1.0: Another Fried Merc". The Alpha itself still says "Grid 135 Cleanup" there.
 
