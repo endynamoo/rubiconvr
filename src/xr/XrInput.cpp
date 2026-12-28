@@ -394,8 +394,9 @@ void Sync(XrSession session) {
     g_touchBox.Write(touch);
     padmap::XPad mine = pad;
     const bool play = ButtonsInPlay();
-    const bool noMotion = realpad::Off();  // the game shows its own letters then, and each button is what it says
-    mine.buttons = g_playButtons.Step(pad.buttons, play && !noMotion);  // B dodges in play
+    const bool noMotion = realpad::Off();
+    // B dodges in play, in Hybrid mode too: X is under the thumb that walks. A real gamepad keeps its own layout: it is laid over this below.
+    mine.buttons = g_playButtons.Step(pad.buttons, play);
     StickAsDpad(right, c.rightStickClick, play, &mine);
     // --- Comfort: the whole right stick, its up and down too, for the snap turns (comfort/TurnStick.h) ---
     comfort::turnstick::Publish(noMotion ? padmap::Merge(realpad::Now(), pad) : pad, static_cast<uint32_t>(GetTickCount64()));

@@ -478,6 +478,18 @@ int main() {
     Check(!ReadCString(m, longStr, &text), "a C string with a control character: refused");
     Check(!ReadCString(m, 0, &text) && !ReadCString(m, 0x500, &text), "a C string at null or low memory: refused");
 
+    // The AC's model is loaded after its object (run107: a round begun again in the arena, two minutes on the flat screen).
+    {
+        Check(!LookAgainForAc(true, 0, 500000, 0) && !LookAgainForAc(false, 0, 500000, 0), "look again: not when the last look was good, or before the first");
+        Check(LookAgainForAc(true, 1, 1000, 1000) && LookAgainForAc(true, 9, 1250, 1000), "look again: at once when the skeleton has come");
+        Check(!LookAgainForAc(false, 1, 2999, 1000) && LookAgainForAc(false, 1, 3000, 1000), "look again: the first whole walk after 2 s");
+        uint64_t now = 0, last = 0;
+        int looks = 1, walks = 0;
+        for (; now <= 120000; now += 250)
+            if (LookAgainForAc(false, looks, now, last)) ++looks, ++walks, last = now;
+        Check(walks == 10, "look again: ten walks in the two minutes that had none, not one each quarter of a second");
+    }
+
     std::printf("%s (%d failure%s)\n", bridgetest::g_failures ? "FAILED" : "PASSED", bridgetest::g_failures,
                 bridgetest::g_failures == 1 ? "" : "s");
     return bridgetest::g_failures ? 1 : 0;

@@ -36,7 +36,9 @@ The game asks Steam Input for its controller. Started from the launcher it finds
 (`src/input/InputHooks.cpp`), and from then on the game never asks XInput. **A gamepad alone was never seen by the game in VR.** `src/input/RealPad.cpp` now reads it, 250 times a
 second, and `src/xr/XrInput.cpp` lays it over the VR pad in each headset frame. So everything of the mod that looks at the sticks sees the same as the game.
 
-- The VR controllers work beside it, as a gamepad: B is B and X is X (with motion controls these two change places in a mission).
+- The VR controllers work beside it, as a gamepad. In a mission their B and X change places, as with motion controls: **B dodges, X switches the boost**. Until 2026-12-28 B was B, and the dodge sat
+  on X, under the thumb that walks: "In arena I can't dodge" (run107). A real gamepad keeps its own layout, its X dodges. The game's hints still say X for the dodge; ours for the VR controllers
+  are not shown in this mode yet.
 - In a mission the right stick's up and down is not passed on: you look up and down with your head.
 - Only with motion controls off. Some headset software shows its controllers as an Xbox gamepad too, and each press would come twice.
 - Like the VR controllers, it counts while the headset has the game in front: not while the headset's own menu is open.
