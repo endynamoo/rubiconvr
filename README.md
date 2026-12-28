@@ -1,6 +1,6 @@
 # Coral Eyes: the Armored Core 6 VR mod
 
-**The Alpha, v0.1.2, "Coral Convergence", December 26, 2026** · Total working hours: **40.3** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 5.5 on December 26, 2026)
+**The Alpha, v0.1.3, December 28, 2026** · Total working hours: **40.3** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 5.5 on December 26, 2026)
 
 **Armored Core 6 in full VR, on PC, and you can download it now.** Coral Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight your
@@ -23,10 +23,16 @@ screen. Nobody has tried both at once yet.)
 
 **Next stop: the beta, in about two weeks.**
 
+## 🔧 New in v0.1.3: a hotfix
+
+- **Restarts come back in VR.** A round or a mission begun again could leave you on the flat screen for up to two minutes. Fixed in both modes.
+- **In Hybrid mode B dodges now,** and X switches the boost, as in Motion. The dodge was under the thumb that walks.
+- 🧪 **The sword slices in Hybrid mode too.** Experimental.
+
 ## ⚔ New in v0.1.2: cut them in half
 
-- **Enemies come apart where you hit them, bosses too.** Swing the sword, and the cut goes through the mech along your own swing: [watch the gunship](https://www.youtube.com/watch?v=8yv4SR4pVdc). Stab it, and it breaks around the hole. Shoot it down, and it bursts into its parts. The slicing is experimental,
-  and for Motion mode only so far: it works, and it will get better with the next updates.
+- **Enemies come apart where you hit them, bosses too.** Swing the sword, and the cut goes through the mech along your own swing: [watch the gunship](https://www.youtube.com/watch?v=8yv4SR4pVdc). Stab it, and it breaks around the hole. Shoot it down, and it bursts into its parts. The slicing is experimental:
+  it works, and it will get better with the next updates.
 - **The sword cuts what it touches.** Hold it out and fly through somebody. No cooldown any more: it costs energy while it is out.
 - **Stabs, sparks and much bigger explosions.**
 - **A small sign beside each gun** says when it is empty, and what to do.
@@ -122,7 +128,7 @@ The mod is not signed yet, so Windows warns you before it starts. What to do the
 | **Your hands** | Nothing to do | Your AC's arms: each gun shoots where you point it |
 | **Triggers, grips** | The arm weapons, the shoulder weapons | The same |
 | **Left stick, right stick** | Move, turn. Click the left one for the assault boost, and steer it with your head | The same |
-| **A, B, X** | Jump, boost on or off, dodge: as the game writes them | Jump, dodge, boost on or off |
+| **A, B, X** | Jump, dodge, boost on or off. On a real gamepad as the game writes them | Jump, dodge, boost on or off |
 | **Repair kit, scan** | Right stick up, and down | The same |
 | **Sword** | Its trigger strikes | The left trigger draws it, your swing strikes |
 | **Reload** | By itself | Slam the empty gun onto the magazine at your hip, or seat a magazine by hand for extra rounds. Or set it to Auto in the launcher |
@@ -137,7 +143,7 @@ An alpha, five days after its first commit. We test it in the headset every day,
 - **Played:** the AC test and seven missions. We finished Grid 135 Cleanup, Destroy the Tester AC, Attack the Dam Complex, and Illegal Entry and the Wall with their bosses. We played Destroy Artillery
   Installations, and lost Destroy the Transport Helicopters. Most likely the whole game plays already, but nobody has looked.
 - **Next:** dual wielding, and parrying with the sword. And the beta, in about two weeks: missions that begin in your AC's head right away, what the first players find, and more missions.
-- **Later:** room scale 🧪, FSR frame generation, and a proper backward walk.
+- **Later:** room scale 🧪, FSR frame generation, and a proper backward walk. And after the beta we start on playing as the pilot, outside your AC: a goal, not a promise yet.
 - **Not planned:** a real cockpit to sit in (the Comfort page has a simple frame around you). The game has no cockpit model, and building one is a project of its own. If your team wants to take that on, fork this repo; we'd be glad to link to it.
 
 What we know is broken: [docs/TESTING.md](docs/TESTING.md#already-known). How it all fits together: [docs/DESIGN.md](docs/DESIGN.md).
@@ -167,6 +173,10 @@ from this page or [CLIPS.md](CLIPS.md) as well. A link back to the repo is appre
 ## Changelog
 
 The newest changes in short. ✅ means seen working in the headset. **[Every change, with how it works: CHANGELOG.md](CHANGELOG.md)**
+
+**December 28, 2026: v0.1.3, a hotfix**
+- ✅ **Restarts come back in VR,** and ✅ **B dodges in Hybrid mode.**
+- 🧪 **The sword slices in Hybrid mode too.**
 
 **December 26, 2026: v0.1.2, "Coral Convergence", and a new name for the mod**
 - ✅ **Enemies come apart:** burst by your guns, and, still experimental, cut in two along your swing or broken by a stab. Mechs, rival ACs and bosses alike.
