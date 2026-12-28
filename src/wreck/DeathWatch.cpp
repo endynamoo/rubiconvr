@@ -113,14 +113,17 @@ private:
     // The game's own sword, in Hybrid mode: a melee weapon's trigger on the pad that goes to the game.
     void Slash(uint64_t now, DeathFrame* f) {
         blade::Blade ours;
-        if (blade::Latest(&ours)) return void(slashAt_ = 0);
+        if (blade::Latest(&ours)) return void(slashAt_ = shotAt_ = 0);
         padsnapshot::Published pad;
-        if (xrinput::NewestPad(pad) && padsnapshot::Live(pad, now, 250) && (pad.flags & padsnapshot::kFocused) &&
-            ((f->melee[0] && pad.pad.leftTrigger > 100) || (f->melee[1] && pad.pad.rightTrigger > 100)))
-            slashAt_ = now;
+        if (xrinput::NewestPad(pad) && padsnapshot::Live(pad, now, 250) && (pad.flags & padsnapshot::kFocused)) {
+            const bool pulled[2] = {pad.pad.leftTrigger > 100, pad.pad.rightTrigger > 100};
+            if ((f->melee[0] && pulled[0]) || (f->melee[1] && pulled[1])) slashAt_ = now;
+            if ((!f->melee[0] && pulled[0]) || (!f->melee[1] && pulled[1]) || (pad.pad.buttons & (padmap::kLeftShoulder | padmap::kRightShoulder))) shotAt_ = now;
+        }
         f->slash = slashAt_ && now - slashAt_ < DeathRule::kSlashMs;
+        f->shot = shotAt_ && now - shotAt_ < DeathRule::kShotMs;
     }
-    uint64_t slashAt_ = 0;
+    uint64_t slashAt_ = 0, shotAt_ = 0;
     void Blade(uint64_t now, DeathFrame* f) {
         blade::Blade b;
         if (!blade::Latest(&b) || !b.there || !b.on || now > b.tickMs + 250) return;

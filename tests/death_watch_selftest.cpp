@@ -86,11 +86,39 @@ void OwnSlashTests() {
     Fight shot;  // the last bullet of a rifle, at a sword's length
     shot.foe.place = {0, 0, 9};
     shot.foe.ap = 80;
-    shot.f.slash = true;
+    shot.f.slash = shot.f.shot = true;
     shot.Run(400);
     shot.Die(kPlayer);
     shot.Run(200);
-    Check(shot.dead.size() == 1 && shot.dead[0].by == By::Gun, "own slash: a light blow is a bullet's");
+    Check(shot.dead.size() == 1 && shot.dead[0].by == By::Gun, "own slash: a light blow is a bullet's, when a gun was fired");
+
+    // run108, 10:31:14: an AC of 11250 with 1149 left. One strike of the pulse blade takes 836, the next the last 313: no tenth of its AP, and it burst.
+    auto last = [](bool fired, bool slash) {
+        Fight g;
+        g.foe.place = {0, 0, 9};
+        g.foe.apMost = 11250;
+        g.foe.ap = 1149;
+        g.f.slash = slash;
+        g.f.shot = fired;
+        g.Run(1500);
+        g.foe.ap -= 836;
+        g.Run(1200);
+        g.Die(kPlayer);
+        g.Run(200);
+        return g.dead.size() == 1 ? g.dead[0].by : By::Other;
+    };
+    Check(last(false, true) == By::Sword, "own slash: the last strike takes only what was left, and is the sword's all the same");
+    Check(last(true, true) == By::Gun, "own slash: ... with a gun firing as well a blow so light is the gun's");
+    Check(last(false, false) == By::Gun, "own slash: ... and without the trigger it is a gun's");
+    Fight both;  // the strike and the rifle at once: 836 of 11250 is a strike
+    both.foe.place = {0, 0, 9};
+    both.foe.apMost = 11250;
+    both.foe.ap = 836;
+    both.f.slash = both.f.shot = true;
+    both.Run(400);
+    both.Die(kPlayer);
+    both.Run(200);
+    Check(both.dead.size() == 1 && both.dead[0].by == By::Sword, "own slash: a strike's weight, while a gun fires too: the sword's");
 }
 
 void GunTests() {

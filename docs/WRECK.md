@@ -295,8 +295,10 @@ One that dies in the air over ground nobody knows falls out of sight.
 
 `DeathWatch.h` (the rule), `DeathWatch.cpp` (the thread): in play each character near is looked at every 12 ms, about twenty small guarded reads each; nothing is written.
 
-In Hybrid mode (docs/HYBRID.md) there is no sword of ours. A death counts as the sword's there when a melee weapon's trigger was pulled within the last 1.8 s, the enemy's hull was within 14 m of the player, and the blow took a tenth of its AP at
-least. The game's own swing has no plane we know: the cut is level, a little aslant, one way or the other by the enemy's number. Not flown yet.
+In Hybrid mode (docs/HYBRID.md) there is no sword of ours. A death counts as the sword's there when a melee weapon's trigger was pulled within the last 1.8 s and the enemy's hull was within
+18 m of the player, and no gun was fired within the last 2 s. If one was, the blow must have taken a twentieth of its AP: the pulse blade's strike takes 836 of an AC's 11250, a rifle's bullet 31 to 93 [live, run108].
+Until run108 a tenth was asked for in any case; so no AC could ever be cut, and one killed by the last strike burst. The game's own swing has no plane we know: the cut is level, a little aslant, one way or the other
+by the enemy's number.
 
 | | |
 |---|---|
@@ -306,7 +308,7 @@ least. The game's own swing has no plane we know: the cut is level, a little asl
 | By others, an ally, a boss between two halves of its fight | `By::Other`: nothing is broken |
 | How strong | the largest loss of the last second against its whole AP: a rifle on an AC 0.4, a bazooka 0.7, a small machine by one shot 1 |
 
-Not told apart: the game's **own** sword (Hybrid mode) kills like a gun.
+Not told apart: in Hybrid mode a gun's bullet that kills in the same two seconds as the game's own sword strikes.
 
 ## The words
 

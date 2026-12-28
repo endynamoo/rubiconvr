@@ -6,7 +6,8 @@
 //   its AP is gone, or the game's "it is to die" bit is set, and it was seen alive before   -> a death, once
 //   the sword's own hits say that they killed it (blade::hits::Seen)                        -> By::Sword, by the real swing's plane
 //   else, who hit it last (the game's m_hLastAttacker) is the player                        -> By::Gun, along the gun's ray;
-//     or, in Hybrid mode, By::Sword: a melee weapon's trigger was pulled a moment ago, and it died beside the player with a heavy blow.
+//     or, in Hybrid mode, By::Sword: a melee weapon's trigger was pulled a moment ago, it died beside the player, and either no gun was
+//     fired of late or the blow was heavier than a gun's.
 //     The game swings that sword itself, so its plane is ours to choose: level, a little aslant
 //   else                                                                                    -> By::Other: nothing is broken
 //
@@ -76,6 +77,7 @@ struct DeathFrame {
     float worldSpeed = 1;       // slow motion: places move slower than the world's own clock
     bool melee[2] = {};         // the arm holds a melee weapon (left, right)
     bool slash = false;         // the game's own attack with one was asked for within the last kSlashMs, and no blade of ours is there
+    bool shot = false;          // a gun or a shoulder weapon was fired within the last kShotMs
 };
 
 // The plane a blade cuts between two frames, when nobody else says it: from its turning alone, so that an AC that boosts at 200 m/s
@@ -113,8 +115,10 @@ public:
     static constexpr uint64_t kKillMs = 400;    // so old a sword's kill still belongs to a death
     static constexpr uint64_t kHitMs = 1000;    // the largest loss of so long
     static constexpr uint64_t kSlashMs = 1800;  // the game's own attack: the dash at the target, and two strikes
-    static constexpr float kSlashReach = 14;    // m from the player to the hull of who died of it
-    static constexpr float kSlashShare = 0.1f;  // of its AP that the blow took at least: a rifle's bullet takes less
+    static constexpr uint64_t kShotMs = 2000;   // a missile is on its way so long
+    static constexpr float kSlashReach = 18;    // m from the player to the hull of who died of it: the strike carries the AC past it
+    static constexpr float kSlashShare = 0.05f; // of its AP that the blow took at least, when a gun was fired as well. The pulse blade's strike takes 836 of
+                                                // an AC's 11250 (7.4 %), a rifle's bullet 31 to 93 (run108)
     static constexpr uint64_t kForgetMs = 30000;
     static constexpr float kAir = 0.15f;        // s off the ground: longer than a step or a small bump
 
@@ -283,8 +287,10 @@ private:
     }
 
     static bool BySlash(const DeathFrame& f, const One& o) {
-        return f.slash && Away(o.l, f.playerAt + V3{0, 0.5f * High(o.l), 0}) <= kSlashReach && o.l.apMost > 0 && f.nowMs - o.mostMs <= kHitMs + 100 &&
-               static_cast<float>(o.most) >= kSlashShare * static_cast<float>(o.l.apMost);
+        if (!f.slash || Away(o.l, f.playerAt + V3{0, 0.5f * High(o.l), 0}) > kSlashReach) return false;
+        // Nothing else was fired: then it was the sword, however little was left for the last strike to take.
+        if (!f.shot) return true;
+        return o.l.apMost > 0 && f.nowMs - o.mostMs <= kHitMs + 100 && static_cast<float>(o.most) >= kSlashShare * static_cast<float>(o.l.apMost);
     }
     static void OwnSlash(const DeathFrame& f, const One& o, Death* d) {
         d->by = By::Sword;
