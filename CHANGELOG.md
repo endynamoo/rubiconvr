@@ -4,6 +4,15 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## 2026-12-28, day six
+
+**v0.1.3, a hotfix: update if you play Hybrid mode, or if a restart ever left you on the flat screen.**
+
+- ✅ **A round or a mission begun again starts in VR.** After a restart the picture could stay on the flat screen for up to two minutes, in both modes. The mod looked for your AC before the game had
+  loaded it, and then waited far too long to look again. Now it is there about a second after your AC is.
+- ✅ **B dodges in Hybrid mode too, on the VR controllers.** The dodge was on X, under the thumb that walks. X switches the boost now, as in Motion mode. A real gamepad keeps its own layout. The game's
+  own hints still say X for the dodge ([docs/HYBRID.md](docs/HYBRID.md#how-the-gamepad-gets-to-the-game)).
+
 ## 2026-12-26, day five
 
 **v0.1.2, "Coral Convergence": Rubicon Eyes is now Coral Eyes.**
@@ -11,7 +20,7 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 - ✅ **Enemies come apart.** Kill one with the sword, and the cut goes through its own mesh along your real swing. Stab it, and it falls in two around the hole. Shoot it down, and it bursts into its own
   parts. Seen on mechs small and large, a rival AC, a rolling tank, the great gun turrets of the Wall, and a boss: the gunship of Illegal Entry, [cut in half by hand](https://www.youtube.com/watch?v=8yv4SR4pVdc).
   In our last flight 34 of 39 enemies came apart. **The bursting is good; the slicing is experimental:** it works, and how the pieces look and fall will change over the next updates.
-  The slicing is for Motion mode, where you swing yourself. 🧪 In Hybrid mode, not flown with this yet, a sword kill should burst them ([docs/WRECK.md](docs/WRECK.md#joined-break)).
+  The slicing is for Motion mode, where you swing yourself. In Hybrid mode a sword kill bursts them ([docs/WRECK.md](docs/WRECK.md#joined-break)).
 - ✅ **A sword that cuts whatever it goes through.** Hold it out and boost through an enemy: how fast the blade meets them is what counts, your arm, your AC or theirs. No more waiting after a
   swing: the sword costs energy while it is out instead, so put it away when you are done. Leave it in, and it burns them until you pull it out. An idea by joeyohannes, game designer; `rules swing` in
   `rubiconvr_sword.txt` brings the old rules back ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).

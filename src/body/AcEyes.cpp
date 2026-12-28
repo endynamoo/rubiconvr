@@ -237,6 +237,7 @@ struct Finder {
     uint64_t playerSince = 0;
     bool detailed = false;          // the probe's detail logged for this player
     std::string lastWhy;
+    int emptyLooks = 0;             // so many looks for this player object ended without an AC skeleton (LookAgainForAc)
     WalkResult skelWalk;            // 1: the skeletons (its own budget, the known paths first)
     WalkResult walk;                // 2: the player's objects (the placement search, the poses)
     std::vector<FoundSkeleton> skels;  // from skelWalk
@@ -415,6 +416,14 @@ void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
          static_cast<unsigned long long>(pf.wcm), pf.offset, pf.byScan ? ", FOUND BY SCAN, not at +0xA5A0" : "");
     const auto leaf = [skelVt](uint64_t vt) { return HavokLeaf(vt, skelVt); };
 
+    // 0. Both at their known places: the AC's pose with its skeleton, and where it stands. Then there is nothing to walk for.
+    Layout known;
+    known.player = pf.player;
+    const char* noPose = "";
+    float pos[3];
+    const bridge::Player player(&m, pf.player, playerVt);
+    const bool placed = player.Position(pos), posed = SetKnownPose(m, skelVt, &known, &noPose);
+
     // 1. The skeletons.
     const auto enough = [&m, skelVt](uint64_t addr, uint64_t vt) {
         if (vt != skelVt) return false;
@@ -422,8 +431,9 @@ void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
         std::string why;
         return ParseSkeleton(m, addr, &k, &why) && k.IsAcBody();
     };
-    f.skelWalk = Walk(m, pf.player, SkeletonWalkLimits(), {playerVt, wcmVt}, leaf, KnownFirst(), enough);
+    f.skelWalk = placed && posed && !detail ? WalkResult{} : Walk(m, pf.player, SkeletonWalkLimits(), {playerVt, wcmVt}, leaf, KnownFirst(), enough);
     PLog("find: step 1, skeletons: %zu objects walked (known paths +0x10 +0x28 +0x320 first)%s", f.skelWalk.nodes.size(),
+         placed && posed && !detail ? ", none needed: the AC's own is at its known place" :
          f.skelWalk.satisfied ? ", ended at the first AC skeleton"
                               : f.skelWalk.full ? ", RAN OUT at its object limit without an AC skeleton" : ", all walked");
     int failed = 0;
@@ -444,32 +454,36 @@ void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
              head >= 0 && head < static_cast<int>(rest.size()) ? rest[head].t.y : 0.0f,
              head >= 0 && head < static_cast<int>(rest.size()) ? rest[head].t.z : 0.0f);
     }
-    if (f.acSkels.empty()) {
-        char line[256];
+    if (f.acSkels.empty() && !(placed && posed)) {
+        ++f.emptyLooks;
+        char line[320];
         std::snprintf(line, sizeof(line),
-                      "no AC skeleton (Neck + Pelvis) among %zu walked objects%s: %zu parsed, %d not%s%s%s",
+                      "no AC skeleton (Neck + Pelvis) among %zu walked objects%s: %zu parsed, %d not%s%s%s; its model is probably still loading: looking again soon",
                       f.skelWalk.nodes.size(), f.skelWalk.full ? " (the skeleton walk RAN OUT)" : "", f.skels.size(), failed,
                       failed ? " (" : "", failed ? why.c_str() : "", failed ? ")" : "");
         Fail(f, line);
         return;
     }
-    if (detail) LogBones(f.skels[f.acSkels[0]].skeleton);
+    if (f.emptyLooks > 0) Log("body: the AC's skeleton is there now, %.1f s after its object", static_cast<double>(t0 - f.playerSince) / 1000);
+    f.emptyLooks = 0;
+    if (detail && !f.acSkels.empty()) LogBones(f.skels[f.acSkels[0]].skeleton);
 
     // 1b. The known place: PlayerIns +0x5F0 [live, run27]. Valid: the AC is placed now, no boost needed.
     f.turnFound = false;
-    float pos[3];
-    const bridge::Player player(&m, pf.player, playerVt);
-    if (player.Position(pos)) {
+    if (placed) {
         Layout L;
         L.ok = true;
         L.known = true;
         L.player = pf.player;
         L.playerVt = playerVt;
-        L.skeleton = RestSkeleton(f.skels, f.acSkels);
-        L.restModel = RestModel(L.skeleton);
+        if (!f.acSkels.empty()) {
+            L.skeleton = RestSkeleton(f.skels, f.acSkels);
+            L.restModel = RestModel(L.skeleton);
+        }
         L.posOff = bridge::layout::kPlayerPosition;  // placeOwner: the player itself
-        const char* noPose = "";
-        if (SetKnownPose(m, skelVt, &L, &noPose))  // its own skeleton at once; else asked again each second (TryKnownPose)
+        const bool own = SetKnownPose(m, skelVt, &L, &noPose);  // its own skeleton at once; else asked again each second (TryKnownPose)
+        if (!own && f.acSkels.empty()) L.skeleton = known.skeleton, L.restModel = known.restModel;  // it moved between the two reads
+        if (own)
             Log("body: the AC's moving pose found at its known place at once: skeleton '%s' %d bones, %s", L.skeleton.name.c_str(), L.skeleton.Count(),
                 legs::KindText(legs::Find(L.skeleton.bones, L.skeleton.name).kind));
         Publish(L);
@@ -770,12 +784,24 @@ DWORD WINAPI FinderThread(void*) {
         const bool newPlayer = pf.player != f.player;
         const bool again = g_rediscover.exchange(false, std::memory_order_relaxed);
         const bool stale = !f.placed && now - f.searchStart >= 120000;  // two minutes without a choice: walk again
-        if (newPlayer || again || stale) {
+        // Its model was not loaded yet at the last look: again as soon as it is there.
+        bool loaded = false;
+        if (!newPlayer && !f.placed && f.emptyLooks > 0) {
+            Layout probe;
+            probe.player = pf.player;
+            const char* why = "";
+            float at[3];
+            const bool ready = bridge::Player(&bridge::Mem(), pf.player, bridge::Table().Get(bridge::Addr::PlayerInsVtable)).Position(at) &&
+                               SetKnownPose(bridge::Mem(), bridge::Table().Get(bridge::Addr::HkaSkeletonVtable), &probe, &why);
+            loaded = LookAgainForAc(ready, f.emptyLooks, now, f.searchStart);
+        }
+        if (newPlayer || again || stale || loaded) {
             Publish(Layout{});
             if (newPlayer) {
                 PLog("find: ---- a new player object (a new sortie, the garage, a load) ----");
                 f.detailed = false;
                 f.playerSince = now;
+                f.emptyLooks = 0;
             }
             if (again) PLog("find: the frame reads kept failing: finding again");
             if (stale) {

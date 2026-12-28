@@ -625,6 +625,17 @@ inline bool SetKnownPose(Memory& m, uint64_t skeletonVt, Layout* L, const char**
     return true;
 }
 
+// When to look again for an AC that had no skeleton at the last look. The game makes the player's object before the AC's model is loaded (a round begun
+// again in the arena, a mission tried again), and a look in that moment finds nothing. Until 2026-12-28 the next one came two minutes later, and the
+// round was played on the flat screen. `ready`: its known place has it now (SetKnownPose, a handful of reads, asked for each quarter of a second).
+// Else the whole walk, which reads 80000 objects, comes again after 2, 4, 8 s and then every 15.
+inline constexpr uint64_t kEmptyWaitMs[] = {2000, 4000, 8000, 15000};
+inline bool LookAgainForAc(bool ready, int emptyLooks, uint64_t now, uint64_t lastLook) {
+    if (emptyLooks <= 0) return false;
+    constexpr int most = static_cast<int>(sizeof(kEmptyWaitMs) / sizeof(kEmptyWaitMs[0]));
+    return ready || now - lastLook >= kEmptyWaitMs[(emptyLooks < most ? emptyLooks : most) - 1];
+}
+
 // What failed in a frame's read, for the log.
 enum class ReadFail : uint8_t { None, NoLayout, Player, PoseOwner, PoseArray, Bone, Placement };
 
