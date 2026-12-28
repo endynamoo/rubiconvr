@@ -21,6 +21,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/Switches.h"
+#include "platform/RealDevice.h"
 #include "render/ListMirror.h"
 #include "ui/IconProbe.h"
 #include "ui/IconTable.h"
@@ -282,7 +283,7 @@ bool Send(Live& l, bool compare, buttonart::Family family) {
     job->spots = l.spots;
     job->family = family;
     if (compare) job->back = l.back;
-    HANDLE t = SUCCEEDED(l.texture->GetDevice(IID_PPV_ARGS(&job->device))) ? CreateThread(nullptr, 0, Work, job, CREATE_SUSPENDED, nullptr) : nullptr;
+    HANDLE t = SUCCEEDED(realdevice::Of(l.texture, &job->device)) ? CreateThread(nullptr, 0, Work, job, CREATE_SUSPENDED, nullptr) : nullptr;
     if (!t) {
         delete job;
         return false;
@@ -383,7 +384,7 @@ private:
 
 void Read(Live& l, Pass& pass) {
     ComPtr<ID3D12Device> device;
-    if (FAILED(l.texture->GetDevice(IID_PPV_ARGS(&device)))) return;
+    if (FAILED(realdevice::Of(l.texture, &device))) return;
     uint64_t bytes = 0;
     for (Spot& s : l.spots) s.back = Next(s, l.format, &bytes);
     if (!l.back && !Buffer(device.Get(), D3D12_HEAP_TYPE_READBACK, bytes, &l.back)) {
@@ -411,7 +412,7 @@ void Write(Live& l, Pass& pass, bool on, bool play) {
     for (const Spot& s : l.spots) any |= s.known && s.shown != WantedOf(s, on, play);
     if (!any) return;
     ComPtr<ID3D12Device> device;
-    if (FAILED(l.texture->GetDevice(IID_PPV_ARGS(&device)))) return;
+    if (FAILED(realdevice::Of(l.texture, &device))) return;
     ID3D12GraphicsCommandList* list = nullptr;
     const D3D12_TEXTURE_COPY_LOCATION to = InTexture(l.texture.Get());
     const uint32_t was = l.state.Resting();

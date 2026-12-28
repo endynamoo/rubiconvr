@@ -27,6 +27,7 @@
 #include "bridge/Bridge.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "platform/RealDevice.h"
 #include "reload/MagDraw.h"
 #include "reload/MagScene.h"
 #include "reload/PartPlan.h"
@@ -154,7 +155,7 @@ void Ask(ID3D12Resource* image, const D3D12_RESOURCE_DESC& d) {
     w.format = d.Format;
     w.w = static_cast<uint32_t>(d.Width);
     w.h = d.Height;
-    const bool ok = SUCCEEDED(image->GetDevice(IID_PPV_ARGS(w.device.ReleaseAndGetAddressOf())));
+    const bool ok = SUCCEEDED(realdevice::Of(image, w.device.ReleaseAndGetAddressOf()));
     ReleaseSRWLockExclusive(&g_wantedLock);
     if (ok) g_asked.store(true, std::memory_order_release);
 }

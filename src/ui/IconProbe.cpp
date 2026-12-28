@@ -23,6 +23,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "effect/PipelineBook.h"
+#include "platform/RealDevice.h"
 #include "render/ListMirror.h"
 #include "ui/IconFind.h"
 #include "ui/IconSwap.h"
@@ -953,7 +954,7 @@ void Present(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         heardMs = ms;
         Log("icons: probe: no draw of the UI in the last 30 s (it needs native stereo and the VR UI: rubiconvr_native.txt, rubiconvr_vr_ui.txt)");
     }
-    if (draws.empty() || FAILED(queue->GetDevice(IID_PPV_ARGS(&device)))) return;
+    if (draws.empty() || FAILED(realdevice::Of(queue, &device))) return;
     std::set<uint32_t> used;
     std::vector<ID3D12Resource*> fresh;
     {

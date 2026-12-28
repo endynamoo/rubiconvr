@@ -22,6 +22,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/NewestBox.h"
+#include "platform/RealDevice.h"
 #include "reload/MagDraw.h"
 #include "render/CamWrite.h"
 #include "render/ListMirror.h"
@@ -108,7 +109,7 @@ void Ask4(ID3D12Resource* image, const D3D12_RESOURCE_DESC& d) {
     w.format = d.Format;
     w.w = static_cast<uint32_t>(d.Width);
     w.h = d.Height;
-    if (SUCCEEDED(image->GetDevice(IID_PPV_ARGS(w.device.ReleaseAndGetAddressOf())))) g_asked.store(true, std::memory_order_release);
+    if (SUCCEEDED(realdevice::Of(image, w.device.ReleaseAndGetAddressOf()))) g_asked.store(true, std::memory_order_release);
 }
 
 bool DepthOf(const reload::view::EyeShot& e) {

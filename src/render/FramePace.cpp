@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "pace/FrameTimes.h"
 #include "pace/PaceMath.h"
+#include "platform/RealDevice.h"
 #include "render/LongFrameLive.h"
 #include "render/NsReplay.h"
 #include "xr/StereoPose.h"
@@ -175,7 +176,7 @@ DWORD WINAPI PaceThread(void*) {
 bool EnsureFence(PresentSide& p, ID3D12CommandQueue* queue) {
     if (p.queue == queue && g_fence.load(std::memory_order_relaxed)) return true;
     ID3D12Device* device = nullptr;
-    if (FAILED(queue->GetDevice(IID_PPV_ARGS(&device))) || !device) return false;
+    if (FAILED(realdevice::Of(queue, &device)) || !device) return false;
     device->Release();  // compared only; the hook keeps the game's device referenced
     if (device != p.device || !g_fence.load(std::memory_order_relaxed)) {
         ID3D12Fence* fence = nullptr;

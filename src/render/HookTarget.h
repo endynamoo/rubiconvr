@@ -39,9 +39,11 @@ inline bool SameName(const char* name, const char* want) {
 // native-stereo probe (M2 P1, render/NsProbe.cpp) and the camera write's frame timing (M2 P2,
 // render/CamWrite.cpp: ExecuteCommandLists) the D3D12 runtime: d3d12.dll and D3D12Core.dll, where the
 // system's runtime keeps its device, queue and command-list methods. Never the game's exe.
-inline bool AllowedModule(const char* name) {
+// `fromWindows` (platform/WindowsModule.h): the code comes out of Windows' own folder. ReShade is a dxgi.dll beside the game: its code is
+// never hooked, for what lies there are its wrappers and not the runtime. D3D12Core.dll goes by its name, a game may bring its own.
+inline bool AllowedModule(const char* name, bool fromWindows) {
     if (!name) return false;
-    return SameName(name, "dxgi.dll") || SameName(name, "d3d12.dll") || SameName(name, "d3d12core.dll");
+    return (fromWindows && (SameName(name, "dxgi.dll") || SameName(name, "d3d12.dll"))) || SameName(name, "d3d12core.dll");
 }
 
 // The modules the RENDER SIZE hooks may touch (render/RenderSize.cpp, docs/RENDER-SIZE.md): dxgi.dll
@@ -49,8 +51,8 @@ inline bool AllowedModule(const char* name) {
 // desktop window's GetWindowRect), both Windows' own DLLs like the D3D12 runtime: the code changed
 // is the system's, never the game's (the Steam overlay inline-hooks user32 in every game it runs
 // in). Never the game's exe, whatever this list says.
-inline bool AllowedDisplayModule(const char* name) {
-    if (!name) return false;
+inline bool AllowedDisplayModule(const char* name, bool fromWindows) {
+    if (!name || !fromWindows) return false;
     return SameName(name, "dxgi.dll") || SameName(name, "user32.dll");
 }
 

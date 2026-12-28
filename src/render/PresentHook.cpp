@@ -26,6 +26,8 @@
 #include "effect/SwordEffect.h"
 #include "body/Vrik.h"
 #include "platform/CrumbLive.h"
+#include "platform/RealDevice.h"
+#include "platform/WindowsModule.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
 #include "render/FramePace.h"
@@ -122,7 +124,7 @@ bool InsideGameExe(const void* address) {
 bool TargetAllowed(const void* address, const char* what) {
     char name[MAX_PATH]{};
     const bool inModule = ModuleOf(address, name, sizeof(name), nullptr);
-    if (InsideGameExe(address) || !inModule || !hooktarget::AllowedModule(name)) {
+    if (InsideGameExe(address) || !inModule || !hooktarget::AllowedModule(name, winmodule::FromWindows(address))) {
         Log("hooks: %s at %p is in %s: NOT hooked (only dxgi.dll and the D3D12 runtime are hooked; never the game's exe)", what, address,
             inModule ? name : "no module");
         return false;
@@ -368,7 +370,7 @@ void RememberPresentQueue(IUnknown* deviceOrQueue) {
         return;
     }
     ID3D12Device* device = nullptr;
-    if (FAILED(queue->GetDevice(IID_PPV_ARGS(&device))) || !device) {
+    if (FAILED(realdevice::Of(queue, &device)) || !device) {
         Log("swapchain: its queue %p gave no device: not used", static_cast<void*>(queue));
         queue->Release();
         return;
@@ -478,9 +480,9 @@ bool Install() {
 }
 
 static bool InstallOnce() {
-    // The system's dxgi.dll, loaded now if the game has not yet (it is the same module the game
-    // gets: one per process).
-    HMODULE dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    // Windows' own dxgi.dll by its full path, loaded now if the game has not yet. Beside ReShade the game talks to a dxgi.dll of that name,
+    // and that one hands on to this: here the queues and the swap chains are the real ones (docs/BESIDE-RESHADE.md).
+    HMODULE dxgi = winmodule::Load(L"dxgi.dll");
     if (!dxgi) {
         Log("hooks: FATAL the system's dxgi.dll did not load (error %lu)", GetLastError());
         return false;

@@ -195,6 +195,10 @@ rv_selftest(screen_math_selftest)
 rv_selftest(frame_ring_selftest)
 # M1: the hook guard, nothing hooked in the game's exe (src/render/HookTarget.h).
 rv_selftest(hook_target_selftest)
+# Beside ReShade (docs/BESIDE-RESHADE.md): the device below its wrapper (src/platform/RealDevice.h), and Windows' own files by their path
+# (src/platform/WindowsModule.h).
+rv_selftest(real_device_selftest)
+target_link_libraries(real_device_selftest PRIVATE d3d12 dxgi dxguid)
 # The mod's exit (docs/EXIT.md): the phases, the threads' register and the bounded wait (src/common/Exiting.h); how the
 # XR thread leaves a session (src/xr/XrExit.h); and the ExitProcess hook itself, in processes of its own.
 rv_selftest(exiting_selftest)

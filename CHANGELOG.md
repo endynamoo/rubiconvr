@@ -4,6 +4,11 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## Unreleased
+
+- 🧪 **It gets along with ReShade (untested in the headset).** With ReShade in the game's folder, half of our hooks sat on its stand-ins and not on the real Direct3D, so the right eye would have
+  stayed without a picture of its own. Now the mod looks below it, and starts the same with and without ReShade ([docs/BESIDE-RESHADE.md](docs/BESIDE-RESHADE.md)).
+
 ## 2026-12-26, day five
 
 **v0.1.2, "Coral Convergence": Rubicon Eyes is now Coral Eyes.**

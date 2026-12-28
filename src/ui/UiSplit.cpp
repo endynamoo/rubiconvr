@@ -18,6 +18,7 @@
 #include "bridge/Objects.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "platform/RealDevice.h"
 #include "render/FrameRing.h"
 #include "ui/SceneWatch.h"
 #include "ui/UiJudge.h"
@@ -128,7 +129,7 @@ void LogFailure(const char* what, HRESULT hr) {
 // lock.
 bool MakeShadow(Shadow& s, const View& v) {
     ComPtr<ID3D12Device> device;
-    if (FAILED(v.resource->GetDevice(IID_PPV_ARGS(&device)))) return false;
+    if (FAILED(realdevice::Of(v.resource, &device))) return false;
     HRESULT hr = S_OK;
     if (!g_rtvHeap) {
         D3D12_DESCRIPTOR_HEAP_DESC hd{};
@@ -284,7 +285,7 @@ bool PrepareSlot(SlotGpu& g, ID3D12Device* device, const D3D12_RESOURCE_DESC& so
 // Our texture (RENDER_TARGET) into a free slot on the present queue; never waits.
 void Submit(const Shadow& sh, ID3D12CommandQueue* queue, const Image& facts) {
     ComPtr<ID3D12Device> device;
-    if (!sh.ours || FAILED(sh.ours->GetDevice(IID_PPV_ARGS(&device)))) return;
+    if (!sh.ours || FAILED(realdevice::Of(sh.ours, &device))) return;
     Ring& r = R();
     std::unique_lock lock(r.mutex);
     if (!UseQueue(r, device.Get(), queue)) {
@@ -570,7 +571,7 @@ void OnCreateRtv(ID3D12Resource* resource, const D3D12_RENDER_TARGET_VIEW_DESC* 
     if (resource) {
         if (!g_rtvStep.load(std::memory_order_relaxed)) {
             ComPtr<ID3D12Device> device;
-            if (SUCCEEDED(resource->GetDevice(IID_PPV_ARGS(&device))))
+            if (SUCCEEDED(realdevice::Of(resource, &device)))
                 g_rtvStep.store(device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV));
         }
         const D3D12_RESOURCE_DESC rd = resource->GetDesc();

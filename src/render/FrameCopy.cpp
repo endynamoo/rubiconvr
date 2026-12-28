@@ -12,6 +12,7 @@
 
 #include "common/Log.h"
 #include "nstereo/CamGuard.h"
+#include "platform/RealDevice.h"
 #include "render/FrameRing.h"
 
 namespace rv::framecopy {
@@ -131,7 +132,7 @@ void Withhold(uint64_t guardFrame) {
 void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, uint64_t guardFrame) {
     if (!backbuffer || !queue || !Wanted()) return;
     ComPtr<ID3D12Device> device;
-    if (FAILED(backbuffer->GetDevice(IID_PPV_ARGS(&device)))) return;
+    if (FAILED(realdevice::Of(backbuffer, &device))) return;
     State& s = S();
     std::unique_lock lock(s.mutex);
     if (!UseQueue(s, device.Get(), queue)) {

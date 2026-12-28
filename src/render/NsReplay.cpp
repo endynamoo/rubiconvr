@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "blade/BladeDraw.h"
+#include "platform/RealDevice.h"
 #include "slash/SwordSlash.h"
 #include "boom/Boom.h"
 #include "sparks/Sparks.h"
@@ -341,7 +342,7 @@ ID3D12CommandQueue* g_gpuQueue = nullptr;
 bool EnsureGpu(ID3D12CommandQueue* queue) {
     if (g_fence && g_gpuQueue == queue) return true;
     ComPtr<ID3D12Device> device;
-    if (FAILED(queue->GetDevice(IID_PPV_ARGS(&device)))) return false;
+    if (FAILED(realdevice::Of(queue, &device))) return false;
     if (!g_fence && FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g_fence)))) return false;
     for (int i = 0; i < kRing; ++i) {
         if (g_alloc[i]) continue;
@@ -1950,7 +1951,7 @@ void LogFences(double seconds) {
 void CheckDevice() {
     if (g_removed.load(std::memory_order_acquire) || !g_fence) return;
     ComPtr<ID3D12Device> device;
-    if (FAILED(g_fence->GetDevice(IID_PPV_ARGS(&device))) || !device) return;
+    if (FAILED(realdevice::Of(g_fence, &device)) || !device) return;
     const HRESULT why = device->GetDeviceRemovedReason();
     if (why == S_OK) return;
     g_removed.store(true, std::memory_order_release);
@@ -2145,7 +2146,7 @@ std::atomic<bool> g_snapBusy{false};
 // The back buffer (in PRESENT) copied into eye `e`'s read-back buffer, on `queue`.
 bool SnapCopy(int e, ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     ComPtr<ID3D12Device> device;
-    if (FAILED(backbuffer->GetDevice(IID_PPV_ARGS(&device)))) return false;
+    if (FAILED(realdevice::Of(backbuffer, &device))) return false;
     const D3D12_RESOURCE_DESC d = backbuffer->GetDesc();
     if (!g_snap.rb[e] || g_snap.w != d.Width || g_snap.h != d.Height) {
         UINT rows = 0;
@@ -2565,7 +2566,7 @@ void OnHeap(ID3D12DescriptorHeap* heap) {
     if (!Armed() || !heap) return;
     const D3D12_DESCRIPTOR_HEAP_DESC d = heap->GetDesc();
     ComPtr<ID3D12Device> device;
-    if (FAILED(heap->GetDevice(IID_PPV_ARGS(&device)))) return;
+    if (FAILED(realdevice::Of(heap, &device))) return;
     nstereo::Heap h;
     h.cpu = heap->GetCPUDescriptorHandleForHeapStart().ptr;
     h.count = d.NumDescriptors;
@@ -3067,7 +3068,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     for (void* l : replayLists) submit.push_back(static_cast<ID3D12CommandList*>(l));
     if (eyesNow && g_gpuTime.load(std::memory_order_relaxed)) {
         ComPtr<ID3D12Device> device;
-        if (SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&device))) && listtimes::Due(device.Get(), 1000)) {
+        if (SUCCEEDED(realdevice::Of(queue, &device)) && listtimes::Due(device.Get(), 1000)) {
             std::vector<listtimes::What> what;
             what.reserve(replayLists.size());
             for (size_t i = 0; i < replayLists.size(); ++i) what.push_back(Describe(*replayNotes[i], replayNumbers[i]));

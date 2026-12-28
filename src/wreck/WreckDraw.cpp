@@ -11,6 +11,7 @@
 
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "platform/RealDevice.h"
 #include "reload/MagDraw.h"
 #include "reload/MagazineView.h"
 #include "render/ListMirror.h"
@@ -82,7 +83,7 @@ void DrawEye(const reload::view::EyeShot& e) {
             if (!g_asked.load(std::memory_order_acquire)) {
                 Wanted& w = TheWanted();
                 w.format = d.Format, w.w = static_cast<uint32_t>(d.Width), w.h = d.Height;
-                if (SUCCEEDED(e.image->GetDevice(IID_PPV_ARGS(w.device.ReleaseAndGetAddressOf())))) g_asked.store(true, std::memory_order_release);
+                if (SUCCEEDED(realdevice::Of(e.image, w.device.ReleaseAndGetAddressOf()))) g_asked.store(true, std::memory_order_release);
             }
         } else {
             Measured m;

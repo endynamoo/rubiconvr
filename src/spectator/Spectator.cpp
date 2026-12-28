@@ -22,6 +22,7 @@
 #include "common/Log.h"
 #include "common/NewestBox.h"
 #include "common/Switches.h"
+#include "platform/RealDevice.h"
 #include "render/CamWrite.h"
 #include "render/ListMirror.h"
 #include "spectator/SpectatorConfig.h"
@@ -162,7 +163,7 @@ void AskFor(ID3D12Resource* window, ID3D12CommandQueue* queue, const D3D12_RESOU
     a.h = d.Height;
     a.hudFormat = DXGI_FORMAT_UNKNOWN;
     a.colour[0] = colour[0], a.colour[1] = colour[1];
-    if (SUCCEEDED(window->GetDevice(IID_PPV_ARGS(a.device.ReleaseAndGetAddressOf())))) g_asked.store(true, std::memory_order_release);
+    if (SUCCEEDED(realdevice::Of(window, a.device.ReleaseAndGetAddressOf()))) g_asked.store(true, std::memory_order_release);
 }
 void AskForHud(DXGI_FORMAT format, uint32_t w, uint32_t h) {
     if (g_asked.load(std::memory_order_acquire)) return;

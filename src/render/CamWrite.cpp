@@ -45,6 +45,7 @@
 #include "input/StickFrame.h"
 #include "launcher/GraphicsConfig.h"
 #include "nstereo/ListNotes.h"
+#include "platform/WindowsModule.h"
 #include "probe/CameraScan.h"
 #include "probe/D3D12Slots.h"
 #include "render/AcPathLive.h"  // --- The camera's path ---
@@ -1584,7 +1585,7 @@ void InstallEclHook(ID3D12CommandQueue* queue) {
     void* target = (*reinterpret_cast<void***>(queue))[rv_d3d12_slots.queueExecuteCommandLists];
     char name[MAX_PATH]{};
     const bool inModule = target && ModuleName(target, name, sizeof(name));
-    if (!target || InsideGameExe(reinterpret_cast<uintptr_t>(target)) || !inModule || !hooktarget::AllowedModule(name)) {
+    if (!target || InsideGameExe(reinterpret_cast<uintptr_t>(target)) || !inModule || !hooktarget::AllowedModule(name, winmodule::FromWindows(target))) {
         Log("cam: ExecuteCommandLists at %p is in %s: NOT hooked (only the D3D12 runtime; never the game's exe); "
             "no render-thread timing",
             target, inModule ? name : "no module");

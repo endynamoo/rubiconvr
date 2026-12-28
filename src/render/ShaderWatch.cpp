@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "effect/PipelineBook.h"
+#include "platform/WindowsModule.h"
 #include "probe/D3D12Slots.h"
 #include "render/FramePace.h"
 #include "render/HookTarget.h"
@@ -148,7 +149,7 @@ bool Allowed(void* target, const char* what) {
     if (target && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                      static_cast<LPCSTR>(target), &module) && module)
         GetModuleFileNameA(module, path, MAX_PATH);
-    if (module && module != GetModuleHandleW(nullptr) && hooktarget::AllowedModule(hooktarget::BaseName(path))) return true;
+    if (module && module != GetModuleHandleW(nullptr) && hooktarget::AllowedModule(hooktarget::BaseName(path), winmodule::FromWindows(target))) return true;
     Log("long: %s at %p is in %s: NOT hooked (only the D3D12 runtime; never the game's exe)", what, target,
         path[0] ? hooktarget::BaseName(path) : "no module");
     return false;

@@ -22,6 +22,7 @@
 #include "common/Log.h"
 #include "common/Switches.h"
 #include "nstereo/BoundPlaces.h"
+#include "platform/RealDevice.h"
 #include "wreck/DrawsHeard.h"
 #include "wreck/EnemyStudy.h"
 #include "wreck/PieceSwap.h"
@@ -442,7 +443,7 @@ void StepCopy(Study& study, uint32_t frame, bool wanted) {
             }
             const char* why = "its vertices cannot be read";
             ID3D12Device* device = nullptr;
-            if (readable && SUCCEEDED(q->GetDevice(IID_PPV_ARGS(&device))) && device && g_copy->Prepare(device, w, &why)) {
+            if (readable && SUCCEEDED(realdevice::Of(q, &device)) && device && g_copy->Prepare(device, w, &why)) {
                 m->copied = Copied::Asked;
                 readyAt = frame;
             } else {
@@ -984,7 +985,7 @@ bool Show(const Broken& broken, const char** why) {
 
     std::lock_guard lock(k.mutex);
     Microsoft::WRL::ComPtr<ID3D12Device> device;
-    if (FAILED(queue->GetDevice(IID_PPV_ARGS(&device)))) return no("no device");
+    if (FAILED(realdevice::Of(queue, &device))) return no("no device");
     live->buffer = k.buffers.Make(device.Get(), bytes.data(), bytes.size(), g_submit.load(), g_signal.load(), &say);
     if (!live->buffer) return false;
     live->buffer->SetName(L"Coral Eyes: an enemy in pieces");

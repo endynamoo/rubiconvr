@@ -23,6 +23,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "platform/WindowsModule.h"
 #include "render/HookTarget.h"
 #include "render/RenderSizeMath.h"
 
@@ -338,7 +339,7 @@ bool Install(Hook<Fn>& h, void* target, void* detour, const char* what) {
     char name[MAX_PATH]{};
     const bool inModule = target && ModuleName(target, name, sizeof(name));
     if (!target || hooktarget::InsideImage(reinterpret_cast<uintptr_t>(target), g_exeBase, g_exeSize) || !inModule ||
-        !hooktarget::AllowedDisplayModule(name)) {
+        !hooktarget::AllowedDisplayModule(name, winmodule::FromWindows(target))) {
         Log("render size: %s at %p is in %s: NOT hooked (only dxgi.dll and user32.dll; never the game's exe)", what,
             target, inModule ? name : "no module");
         return false;
@@ -410,7 +411,7 @@ IDXGIOutput* FirstOutput(HMODULE dxgi) {
 }
 
 void InstallDxgi() {
-    HMODULE dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE dxgi = winmodule::Load(L"dxgi.dll");
     IDXGIOutput* output = dxgi ? FirstOutput(dxgi) : nullptr;
     if (!output) {
         Log("render size: no DXGI output to read the methods from: display modes and desktop NOT hooked");

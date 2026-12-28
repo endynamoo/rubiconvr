@@ -12,6 +12,7 @@
 
 #include "common/Log.h"
 #include "nstereo/PngWrite.h"
+#include "platform/RealDevice.h"
 
 namespace rv::uilook {
 namespace {
@@ -253,7 +254,7 @@ bool Sample(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const ui::Loo
     const D3D12_RESOURCE_DESC d = backbuffer->GetDesc();
     if (!FourBytes(d.Format) || d.Width < kPatchW * kGrid || d.Height < kPatchH * kGrid || d.SampleDesc.Count != 1) return false;
     ComPtr<ID3D12Device> device;
-    if (FAILED(backbuffer->GetDevice(IID_PPV_ARGS(&device))) || !EnsureFence(device.Get())) return false;
+    if (FAILED(realdevice::Of(backbuffer, &device)) || !EnsureFence(device.Get())) return false;
     if (!s.buffer && !ReadBackBuffer(device.Get(), kPatchBytes * kGrid * kGrid, &s.buffer)) return false;
     if (!s.rec.Open(device.Get())) return false;
     ID3D12GraphicsCommandList* list = s.rec.list.Get();
@@ -321,7 +322,7 @@ bool Dump(ID3D12Resource* backbuffer, ID3D12Resource* hud, const ui::Mask* mask,
     job->dir = dir;
     job->head = mask != nullptr;
     if (mask) job->mask = *mask;
-    bool ok = SUCCEEDED(backbuffer->GetDevice(IID_PPV_ARGS(&device))) && EnsureFence(device.Get());
+    bool ok = SUCCEEDED(realdevice::Of(backbuffer, &device)) && EnsureFence(device.Get());
     ok = ok && g_dumpRec.Open(device.Get());
     if (ok) {
         ok = FourBytes(backbuffer->GetDesc().Format) &&

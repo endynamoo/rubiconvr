@@ -12,6 +12,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "platform/RealDevice.h"
 #include "upscale/MadeAside.h"
 #include "director/DirectorLive.h"
 #include "nstereo/CamGuard.h"
@@ -421,7 +422,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Ta
     if (tag.status == aer::TagStatus::Ok && eye == g_lastEye) g_repeats.fetch_add(1, std::memory_order_relaxed);
     g_lastEye = eye;
     ComPtr<ID3D12Device> device;
-    if (FAILED(backbuffer->GetDevice(IID_PPV_ARGS(&device)))) return;
+    if (FAILED(realdevice::Of(backbuffer, &device))) return;
     State& s = S();
     std::unique_lock lock(s.mutex);
     if (!UseQueue(s, device.Get(), queue)) {

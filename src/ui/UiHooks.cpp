@@ -12,6 +12,8 @@
 #include <cstring>
 
 #include "common/Log.h"
+#include "platform/RealDevice.h"
+#include "platform/WindowsModule.h"
 #include "probe/D3D12Slots.h"
 #include "render/HookTarget.h"
 #include "render/ListMirror.h"
@@ -68,7 +70,7 @@ template <typename Fn> bool Install(Hook<Fn>& h, void* target, void* detour, con
     }
     char name[MAX_PATH]{};
     const bool inModule = ModuleName(target, name, sizeof(name));
-    if (InsideGameExe(target) || !inModule || !hooktarget::AllowedModule(name)) {
+    if (InsideGameExe(target) || !inModule || !hooktarget::AllowedModule(name, winmodule::FromWindows(target))) {
         Log("ui: %s at %p is in %s: NOT hooked (only the D3D12 runtime; never the game's exe)", what, target,
             inModule ? name : "no module");
         return false;
@@ -201,7 +203,12 @@ HRESULT WINAPI HkCreateDevice(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID
     if (SUCCEEDED(hr) && out && *out) {
         ID3D12Device* device = nullptr;
         if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&device))) && device) {
-            InstallDeviceHooks(device, "at the game's D3D12CreateDevice");
+            // Beside ReShade this is its wrapper; the hooks belong on the runtime's own device below it.
+            ID3D12Device* real = nullptr;
+            if (SUCCEEDED(realdevice::Below(device, &real)) && real) {
+                InstallDeviceHooks(real, real == device ? "at the game's D3D12CreateDevice" : "at the game's D3D12CreateDevice, below another mod's wrapper");
+                real->Release();
+            }
             device->Release();
         }
     }
@@ -228,7 +235,7 @@ void Start() {
         Log("ui: the native-stereo probe is on: the UI split's list hooks go over the probe's (outermost); the "
             "render targets' descriptors come from the probe's detour");
     }
-    HMODULE d3d12 = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE d3d12 = winmodule::Load(L"d3d12.dll");
     void* create = d3d12 ? reinterpret_cast<void*>(GetProcAddress(d3d12, "D3D12CreateDevice")) : nullptr;
     // Installed after the probe's (nsprobe::Start runs first): ours is the outer detour, so the device's hooks (and
     // with them the list hooks) are put in after the probe's.

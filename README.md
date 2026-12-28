@@ -137,7 +137,7 @@ An alpha, five days after its first commit. We test it in the headset every day,
 - **Played:** the AC test and seven missions. We finished Grid 135 Cleanup, Destroy the Tester AC, Attack the Dam Complex, and Illegal Entry and the Wall with their bosses. We played Destroy Artillery
   Installations, and lost Destroy the Transport Helicopters. Most likely the whole game plays already, but nobody has looked.
 - **Next:** dual wielding, and parrying with the sword. And the beta, in about two weeks: missions that begin in your AC's head right away, what the first players find, and more missions.
-- **Later:** room scale 🧪, FSR frame generation, and a proper backward walk.
+- **Later:** room scale 🧪, FSR frame generation, and a proper backward walk. And after the beta we start on playing as the pilot, outside your AC: a goal, not a promise yet.
 - **Not planned:** a real cockpit to sit in (the Comfort page has a simple frame around you). The game has no cockpit model, and building one is a project of its own. If your team wants to take that on, fork this repo; we'd be glad to link to it.
 
 What we know is broken: [docs/TESTING.md](docs/TESTING.md#already-known). How it all fits together: [docs/DESIGN.md](docs/DESIGN.md).

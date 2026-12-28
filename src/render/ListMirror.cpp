@@ -27,6 +27,7 @@
 #include "common/Log.h"
 #include "nstereo/EyeCut.h"
 #include "nstereo/ListNotes.h"
+#include "platform/WindowsModule.h"
 #include "render/HookTarget.h"
 #include "render/ListMirror.h"
 
@@ -791,7 +792,7 @@ bool Allowed(void* target, const char* what) {
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
     if (hooktarget::InsideImage(reinterpret_cast<uintptr_t>(target), base, nt->OptionalHeader.SizeOfImage) ||
-        !hooktarget::AllowedModule(name)) {
+        !hooktarget::AllowedModule(name, winmodule::FromWindows(target))) {
         Log("native: mirror: %s at %p is in %s: NOT hooked (only the D3D12 runtime; never the game's exe)", what, target,
             name);
         return false;
