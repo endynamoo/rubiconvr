@@ -2,6 +2,8 @@
 
 **The Alpha, v0.1.3, December 28, 2026** · Total working hours: **40.3** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 5.5 on December 26, 2026)
 
+[![Coral Eyes on UnflatVR, listed under its old name, Rubicon Eyes](https://unflatvr.com/badge/mod/rubicon-eyes-endynamoo.svg)](https://unflatvr.com/game/pcvr/rubicon-eyes-endynamoo/)
+
 **Armored Core 6 in full VR, on PC, and you can download it now.** Coral Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight your
 way: look to aim with the game's own controls, or point the gun, swing the sword and load the magazine with your own hands. The HUD and menus are on a curved screen in front of you.
